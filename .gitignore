@@ -1,0 +1,9 @@
+# Built files; the download zip is attached to a release, not committed.
+target/
+dist/
+
+# Old copies and tool settings that belong to one PC.
+.backup/
+.agents/
+.claude/
+ui/_preview.html

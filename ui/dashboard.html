@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sundive</title>
+  <link rel="stylesheet" href="tokens.css" />
+  <link rel="stylesheet" href="dashboard.css" />
+</head>
+<body>
+  <div class="shell">
+    <!-- Floating Liquid Glass segmented control (functional layer only, per liquid-glass.md) -->
+    <header class="topbar">
+      <div class="topbar-spacer brand"><img src="logo.png" alt="" width="24" height="24"><span>Sundive</span></div>
+      <nav class="seg-nav" role="tablist" aria-label="Dashboard sections">
+        <button type="button" class="seg-btn active" role="tab" aria-selected="true" data-tab="today">Today</button>
+        <button type="button" class="seg-btn" role="tab" aria-selected="false" data-tab="calendar">Calendar</button>
+        <button type="button" class="seg-btn" role="tab" aria-selected="false" data-tab="achievements">Achievements</button>
+        <button type="button" class="seg-btn" role="tab" aria-selected="false" data-tab="settings">Settings</button>
+      </nav>
+      <div class="topbar-actions">
+        <button type="button" class="gear-btn" id="btn-top-settings" aria-label="Open Settings" title="Settings (Ctrl+,)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="content">
+      <!-- TODAY TAB -->
+      <section class="panel active" id="panel-today" role="tabpanel">
+        <div class="today-meta">
+          <h1 class="date-title" id="today-date">Today</h1>
+          <div class="shutdown-note" id="today-shutdown">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+            </svg>
+            <span id="shutdown-label">Shutdown at 10 PM</span>
+          </div>
+        </div>
+
+        <div class="hero-row">
+          <!-- Warm amber solar arc gauge -->
+          <div class="gauge-wrap">
+            <svg class="goal-gauge" width="214" height="134" viewBox="0 0 220 138" aria-hidden="true">
+              <path d="M 22 118 A 88 88 0 1 1 198 118" fill="none" stroke="var(--separator)" stroke-width="4" stroke-linecap="round" />
+              <path id="gauge-fill" d="M 22 118 A 88 88 0 1 1 198 118" fill="none" stroke="var(--accent-soft)" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="276.46" stroke-dashoffset="276.46" />
+              <circle id="gauge-knob" cx="22" cy="118" r="5" fill="var(--accent-soft)" />
+              <text x="20" y="135" class="gauge-tick">0h</text>
+              <text x="200" y="135" class="gauge-tick" text-anchor="end" id="gauge-max-tick">4h</text>
+            </svg>
+            <div class="gauge-center">
+              <div class="gauge-val" id="gauge-val">0m</div>
+              <div class="gauge-sub" id="gauge-sub">of 4h goal</div>
+            </div>
+          </div>
+
+          <div class="hero-summary">
+            <div class="hero-headline" id="hero-headline">4h to go</div>
+            <div class="hero-blocks" id="hero-blocks">0 of 4 focus blocks done</div>
+
+            <div class="one-thing-row">
+              <span class="one-thing-label">Today’s one thing:</span>
+              <input type="text" class="one-thing-input" id="one-thing-input" maxlength="80" placeholder="Add your main priority" aria-label="Today's one thing" />
+            </div>
+          </div>
+
+          <div class="hero-ctas">
+            <button type="button" class="btn-secondary" id="dash-btn-break">Break</button>
+            <button type="button" class="btn-primary" id="dash-btn-start">
+              <span id="dash-cta-icon" aria-hidden="true">▷</span>
+              <span id="dash-cta-label">Start 25 min</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 4 Hairline-divided metrics -->
+        <div class="metrics-grid">
+          <div class="metric-cell">
+            <span class="metric-k">Tracked</span>
+            <strong class="metric-v" id="m-tracked">0m</strong>
+            <span class="metric-s" id="m-tracked-sub">Local only</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-k">Flow</span>
+            <strong class="metric-v" id="m-flow">0</strong>
+            <span class="metric-s" id="m-flow-sub">In flow for 0m</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-k">Switches</span>
+            <strong class="metric-v" id="m-switches">0</strong>
+            <span class="metric-s" id="m-switches-sub">Baseline today</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-k">Longest stretch</span>
+            <strong class="metric-v" id="m-longest">0m</strong>
+            <span class="metric-s" id="m-streak-sub">0-day streak</span>
+          </div>
+        </div>
+
+        <!-- Interactive Timeline -->
+        <div class="timeline-section">
+          <div class="section-head">
+            <h2>Your day</h2>
+            <div class="legend" aria-label="Category legend">
+              <span><i class="dot deep"></i>Deep Work</span>
+              <span><i class="dot learn"></i>Learning</span>
+              <span><i class="dot comms"></i>Communication</span>
+              <span><i class="dot meet"></i>Meetings</span>
+              <span><i class="dot distract"></i>Distraction</span>
+              <span><i class="dot other"></i>Other</span>
+            </div>
+          </div>
+
+          <div class="timeline-bar-wrap">
+            <div class="timeline-popover hidden" id="tl-popover" role="tooltip">
+              <strong id="tl-pop-title">App</strong>
+              <span id="tl-pop-meta">Time · Category</span>
+            </div>
+            <div class="timeline-bar" id="timeline-bar" role="list" aria-label="Tracked timeline"></div>
+            <div class="timeline-empty hidden" id="timeline-empty">
+              Tracking starts automatically as you work in apps and browsers.
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom 2-column split -->
+        <div class="lower-grid">
+          <div class="sub-card">
+            <h3>Focus blocks</h3>
+            <ul class="clean-list" id="focus-blocks-list"></ul>
+          </div>
+          <div class="sub-card">
+            <h3>Noticed</h3>
+            <ul class="clean-list" id="insights-list"></ul>
+            <div class="top-apps-block">
+              <h4 class="mini-head">Top apps &amp; sites</h4>
+              <ul class="clean-list compact-rows" id="top-apps-list"></ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- CALENDAR TAB -->
+      <section class="panel" id="panel-calendar" role="tabpanel">
+        <div class="panel-header">
+          <div>
+            <h1>Week plan</h1>
+            <p class="panel-sub">Your tracked time beside your planned focus blocks. Confirm completed days in one click.</p>
+          </div>
+        </div>
+
+        <div class="week-grid" id="week-grid"></div>
+
+        <div class="sub-card plan-form-card">
+          <h3>Plan a focus block</h3>
+          <form id="plan-form" class="inline-form">
+            <select id="plan-date" aria-label="Date"></select>
+            <input type="time" id="plan-time" value="09:00" aria-label="Start time" required />
+            <input type="number" id="plan-dur" min="15" max="240" step="15" value="60" aria-label="Duration in minutes" />
+            <input type="text" id="plan-title" maxlength="60" placeholder="Block title (e.g. Ship Rust UI)" aria-label="Focus block title" required />
+            <select id="plan-cat" aria-label="Category">
+              <option value="deep_work">Deep Work</option>
+              <option value="learning">Learning</option>
+              <option value="meetings">Meetings</option>
+              <option value="communication">Communication</option>
+            </select>
+            <button type="submit" class="btn-primary">Add block</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- ACHIEVEMENTS TAB -->
+      <section class="panel" id="panel-achievements" role="tabpanel">
+        <div class="panel-header">
+          <div>
+            <h1>Achievements</h1>
+            <p class="panel-sub" id="ach-summary">0 of 12 unlocked · 0-day streak</p>
+          </div>
+        </div>
+        <div class="ach-grid" id="ach-grid"></div>
+      </section>
+
+      <!-- SETTINGS TAB -->
+      <section class="panel" id="panel-settings" role="tabpanel">
+        <div class="panel-header">
+          <div>
+            <h1>Settings</h1>
+            <p class="panel-sub">Follows Windows light and dark appearance automatically.</p>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <div class="group-title">Focus &amp; Island</div>
+          <div class="group-list">
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Daily deep work goal</div>
+                <div class="s-desc">Target shown on the horizon arc gauge</div>
+              </div>
+              <select id="set-goal" class="s-select" aria-label="Daily goal">
+                <option value="120">2 hours</option>
+                <option value="180">3 hours</option>
+                <option value="240">4 hours</option>
+                <option value="300">5 hours</option>
+                <option value="360">6 hours</option>
+                <option value="480">8 hours</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Island presentation</div>
+                <div class="s-desc">Notch docked at screen edge or floating pill</div>
+              </div>
+              <div class="mini-seg" role="group" aria-label="Island presentation">
+                <button type="button" data-mode="notch" class="mini-seg-btn">Notch</button>
+                <button type="button" data-mode="pill" class="mini-seg-btn">Pill</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Shutdown hour</div>
+                <div class="s-desc">Reminder shown on Today view</div>
+              </div>
+              <select id="set-shutdown" class="s-select" aria-label="Shutdown hour">
+                <option value="17">5 PM</option>
+                <option value="18">6 PM</option>
+                <option value="19">7 PM</option>
+                <option value="20">8 PM</option>
+                <option value="21">9 PM</option>
+                <option value="22">10 PM</option>
+                <option value="23">11 PM</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Gentle drift nudges</div>
+                <div class="s-desc">Ask “Still working?” if you drift during a focus session</div>
+              </div>
+              <button type="button" role="switch" aria-checked="true" class="switch" id="sw-nudge" aria-label="Gentle drift nudges"><span></span></button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Nudge delay</div>
+                <div class="s-desc">Seconds on a distracting site before nudging</div>
+              </div>
+              <select id="set-nudge-secs" class="s-select" aria-label="Nudge delay">
+                <option value="15">15 sec</option>
+                <option value="30">30 sec</option>
+                <option value="45">45 sec</option>
+                <option value="90">90 sec</option>
+                <option value="180">3 min</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Hide in fullscreen apps</div>
+                <div class="s-desc">Tucks the island away during games or presentations</div>
+              </div>
+              <button type="button" role="switch" aria-checked="true" class="switch" id="sw-fullscreen" aria-label="Hide in fullscreen apps"><span></span></button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Peek on hover</div>
+                <div class="s-desc">Rest the pointer on the closed bar to open it; it closes when you move away</div>
+              </div>
+              <button type="button" role="switch" aria-checked="false" class="switch" id="sw-peek" aria-label="Peek on hover"><span></span></button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Auto-hide</div>
+                <div class="s-desc">Shrinks the closed bar to a sliver at the top edge until the pointer comes near</div>
+              </div>
+              <button type="button" role="switch" aria-checked="false" class="switch" id="sw-autohide" aria-label="Auto-hide"><span></span></button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Black top bar</div>
+                <div class="s-desc">A black strip across the top that other windows stay below, so the notch blends in</div>
+              </div>
+              <button type="button" role="switch" aria-checked="false" class="switch" id="sw-blackbar" aria-label="Black top bar"><span></span></button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Start with Windows</div>
+                <div class="s-desc">Adds Sundive to your current user Run key</div>
+              </div>
+              <button type="button" role="switch" aria-checked="false" class="switch" id="sw-startup" aria-label="Start with Windows"><span></span></button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Windows Focus / Do Not Disturb</div>
+                <div class="s-desc">Configure Windows Focus sessions directly in Settings</div>
+              </div>
+              <button type="button" class="btn-secondary" id="btn-open-focus-settings">Open Focus Settings…</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <div class="group-title">AI Assistants</div>
+          <div class="group-list">
+            <div class="setting-row">
+              <div>
+                <label class="s-label" for="set-ai-preset">Ask AI runs</label>
+                <div class="s-desc">The island's Ask AI card hands what you type to this program. It runs with your account and can do whatever that tool is allowed to do</div>
+              </div>
+              <select class="s-select" id="set-ai-preset">
+                <option value="">Off</option>
+                <option value="claude -p">Claude Code</option>
+                <option value="codex exec --skip-git-repo-check -">Codex</option>
+                <option value="custom" disabled>Custom</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div>
+                <label class="s-label" for="set-ai-command">Command</label>
+                <div class="s-desc">Your request replaces <code>{task}</code>, or is sent as the program's input</div>
+              </div>
+              <input type="text" id="set-ai-command" class="s-input" placeholder="e.g. claude -p" maxlength="400" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Answer agents from the island</div>
+                <div class="s-desc">Run once in PowerShell, then start a new agent session. Use <code>disconnect</code> to undo. Antigravity and Cursor are not supported</div>
+                <div class="s-desc"><code class="cmd" id="cmd-connect-claude"></code></div>
+                <div class="s-desc"><code class="cmd" id="cmd-connect-codex"></code></div>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Let an AI control Sundive</div>
+                <div class="s-desc">Adds timer, card, message, volume and playback tools (MCP). It cannot answer permission prompts</div>
+                <div class="s-desc"><code class="cmd" id="cmd-mcp"></code></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <div class="group-title">Screen Control</div>
+          <div class="group-list">
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Spoken replies</div>
+                <div class="s-desc">Answers aloud when you speak a task</div>
+              </div>
+              <button type="button" role="switch" aria-checked="true" class="switch" id="sw-voice" aria-label="Spoken replies"><span></span></button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <label class="s-label" for="set-voice">Voice</label>
+                <div class="s-desc">Made on this PC</div>
+              </div>
+              <div class="s-actions">
+                <button type="button" class="btn-secondary" id="btn-try-voice">Play sample</button>
+                <select class="s-select" id="set-voice"></select>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div>
+                <label class="s-label" for="set-pilot-preset">Do it uses</label>
+                <div class="s-desc"><b>Do it</b> sends screenshots to this service and uses your mouse and keyboard. Any click or key press stops it</div>
+              </div>
+              <select class="s-select" id="set-pilot-preset">
+                <option value="">Off</option>
+                <option value="cli:claude">Claude (your login)</option>
+                <option value="cli:agy">Antigravity (your login)</option>
+                <option value="https://api.anthropic.com/v1">Claude (API key)</option>
+                <option value="https://api.openai.com/v1">OpenAI</option>
+                <option value="https://openrouter.ai/api/v1">OpenRouter</option>
+                <option value="https://integrate.api.nvidia.com/v1">NVIDIA NIM</option>
+                <option value="https://generativelanguage.googleapis.com/v1beta/openai">Gemini</option>
+                <option value="http://localhost:11434/v1">Ollama (this PC)</option>
+                <option value="http://localhost:1234/v1">LM Studio (this PC)</option>
+                <option value="custom" disabled>Custom</option>
+              </select>
+            </div>
+            <div class="setting-row" id="pilot-login-note" hidden>
+              <div class="s-desc" id="pilot-login-text"></div>
+            </div>
+            <div class="setting-row" id="pilot-url-row">
+              <div>
+                <label class="s-label" for="set-pilot-url">Address</label>
+                <div class="s-desc">Any chat-completions service, over HTTPS or on this PC</div>
+              </div>
+              <input type="text" id="set-pilot-url" class="s-input" maxlength="200" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="setting-row">
+              <div>
+                <label class="s-label" for="set-pilot-model">Model</label>
+                <div class="s-desc">The service's name for a model that can read pictures</div>
+              </div>
+              <input type="text" id="set-pilot-model" class="s-input" placeholder="e.g. claude-sonnet-5-6" maxlength="100" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="setting-row" id="pilot-key-row">
+              <div>
+                <label class="s-label" for="set-pilot-key">API key</label>
+                <div class="s-desc" id="pilot-key-state"></div>
+              </div>
+              <div class="key-row">
+                <input type="password" id="set-pilot-key" class="s-input" maxlength="500" autocomplete="off" spellcheck="false" />
+                <button type="button" class="btn-secondary" id="btn-pilot-key">Save</button>
+                <button type="button" class="btn-secondary" id="btn-pilot-forget">Forget</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <div class="group-title">Island Size &amp; Display</div>
+          <div class="group-list">
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Show the island on</div>
+                <div class="s-desc">Which display, or every display</div>
+              </div>
+              <select id="set-display" class="s-select" aria-label="Show the island on"></select>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label" id="look-scale-label">Notch size</div>
+                <div class="s-desc">Scales everything in the island</div>
+              </div>
+              <div class="s-slider">
+                <input type="range" id="look-scale" min="0.8" max="1.6" step="0.05" aria-labelledby="look-scale-label" />
+                <output id="look-scale-value" for="look-scale"></output>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label" id="look-width-label">Notch width</div>
+                <div class="s-desc">How far the closed bar spreads</div>
+              </div>
+              <div class="s-slider">
+                <input type="range" id="look-width" min="140" max="360" step="4" aria-labelledby="look-width-label" />
+                <output id="look-width-value" for="look-width"></output>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label" id="look-opacity-label">Notch opacity</div>
+                <div class="s-desc">Background only; text stays solid</div>
+              </div>
+              <div class="s-slider">
+                <input type="range" id="look-opacity" min="0.35" max="1" step="0.05" aria-labelledby="look-opacity-label" />
+                <output id="look-opacity-value" for="look-opacity"></output>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Position</div>
+                <div class="s-desc">Drag the closed bar to move it. The notch slides along the top edge</div>
+              </div>
+              <button type="button" class="btn-secondary" id="btn-reset-position">Reset position</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <div class="group-title">Full Menu</div>
+          <div class="group-list">
+            <div class="setting-row">
+              <div>
+                <label class="s-label" for="set-city">Weather city</label>
+                <div class="s-desc">Empty keeps weather off. The city name is sent to open-meteo.com</div>
+              </div>
+              <input type="text" id="set-city" class="s-input" placeholder="e.g. London" maxlength="60" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="setting-row">
+              <div>
+                <label class="s-label" for="set-calendar">Calendar link</label>
+                <div class="s-desc">An .ics address (https or webcal) or file path. For an iPhone or iCloud calendar: in Calendar, tap Calendars, the ⓘ beside one, turn on Public Calendar and copy Share Link. Anyone with the link can read it</div>
+              </div>
+              <input type="text" id="set-calendar" class="s-input" placeholder="https://…/basic.ics" maxlength="600" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Clipboard history</div>
+                <div class="s-desc">Keeps your last 8 copied texts in memory. Never saved to disk; password managers are skipped</div>
+              </div>
+              <button type="button" role="switch" aria-checked="true" class="switch" id="sw-clipboard" aria-label="Clipboard history"><span></span></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <div class="group-title">Live Activities</div>
+          <div class="group-list">
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Now playing</div>
+                <div class="s-desc">Show music or video in the bar. Titles are never saved</div>
+              </div>
+              <button type="button" role="switch" aria-checked="true" class="switch" id="sw-media" aria-label="Now playing"><span></span></button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">AI agent capsules</div>
+                <div class="s-desc">Claude, Codex, Cursor, Antigravity and others, beside the bar</div>
+              </div>
+              <button type="button" role="switch" aria-checked="true" class="switch" id="sw-agents" aria-label="AI agent capsules"><span></span></button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Detect agent builds</div>
+                <div class="s-desc">Reads running command lines on this PC. Nothing is stored</div>
+              </div>
+              <button type="button" role="switch" aria-checked="true" class="switch" id="sw-builds" aria-label="Detect agent builds"><span></span></button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Battery cards</div>
+                <div class="s-desc">Charger plugged or unplugged, and low battery</div>
+              </div>
+              <button type="button" role="switch" aria-checked="true" class="switch" id="sw-battery" aria-label="Battery cards"><span></span></button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Fully charged card</div>
+                <div class="s-desc">Tells you when the battery reaches 100%</div>
+              </div>
+              <button type="button" role="switch" aria-checked="true" class="switch" id="sw-full" aria-label="Fully charged card"><span></span></button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Caps Lock card</div>
+                <div class="s-desc">Shows when Caps Lock turns on or off</div>
+              </div>
+              <button type="button" role="switch" aria-checked="true" class="switch" id="sw-caps" aria-label="Caps Lock card"><span></span></button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Notification cards</div>
+                <div class="s-desc">Shows new Windows notifications in the island, including their text. Nothing is saved; turn off before sharing your screen</div>
+              </div>
+              <button type="button" role="switch" aria-checked="true" class="switch" id="sw-notices" aria-label="Notification cards"><span></span></button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Usage limit alerts</div>
+                <div class="s-desc">Warns at 80% and 95% when an AI tool reports its limits</div>
+              </div>
+              <button type="button" role="switch" aria-checked="true" class="switch" id="sw-usage" aria-label="Usage limit alerts"><span></span></button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Liquid Glass</div>
+                <div class="s-desc">Blurs what is behind the island and adds a glass rim</div>
+              </div>
+              <button type="button" role="switch" aria-checked="true" class="switch" id="sw-glass" aria-label="Liquid Glass"><span></span></button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Home card</div>
+                <div class="s-desc">The card the island opens to, summed up in the closed bar. Music and a running timer come first</div>
+              </div>
+              <select class="s-select" id="set-home-card" aria-label="Home card">
+                <option value="timer">Timer</option>
+                <option value="clock">Clock</option>
+                <option value="controls">Controls</option>
+                <option value="calendar">Calendar</option>
+                <option value="clipboard">Clipboard</option>
+                <option value="music">Music</option>
+                <option value="weather">Weather</option>
+                <option value="system">System</option>
+                <option value="agents">AI agents</option>
+                <option value="ask">Ask AI</option>
+                <option value="size">Size &amp; shape</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <div class="group-title">App &amp; Site Rules</div>
+          <div class="group-list">
+            <div id="rules-container"></div>
+            <form id="rule-form" class="setting-row rule-add-row">
+              <input type="text" id="rule-pattern" placeholder="Domain or app (e.g. youtube.com)" aria-label="Rule domain or app" required />
+              <select id="rule-action" class="s-select" aria-label="Rule action">
+                <option value="remind">Remind</option>
+                <option value="block">Block</option>
+                <option value="allow">Allow</option>
+              </select>
+              <select id="rule-cat" class="s-select" aria-label="Rule category">
+                <option value="distraction">Distraction</option>
+                <option value="deep_work">Deep Work</option>
+                <option value="learning">Learning</option>
+                <option value="communication">Communication</option>
+                <option value="meetings">Meetings</option>
+              </select>
+              <button type="submit" class="btn-secondary">Add Rule</button>
+            </form>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <div class="group-title">Privacy &amp; Local Data</div>
+          <div class="group-list">
+            <div class="setting-row">
+              <div>
+                <div class="s-label">What Sundive records</div>
+                <div class="s-desc">App name, project folder (for editors), and browser domain only. Never screenshots, keystrokes, or full URLs.</div>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Local storage folder</div>
+                <div class="s-desc" id="data-dir-label">Local AppData</div>
+              </div>
+              <div class="row-btns">
+                <button type="button" class="btn-secondary" id="btn-open-folder">Open Folder…</button>
+                <button type="button" class="btn-secondary" id="btn-export-csv">Export CSV…</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Developer &amp; AI Agent CLI</div>
+                <div class="s-desc"><code>sundive agent waiting --name claude --message "Needs approval"</code></div>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Delete local activity history</div>
+                <div class="s-desc">Removes all tracked blocks, focus sessions, and planned blocks on this PC.</div>
+              </div>
+              <div class="row-btns">
+                <button type="button" class="btn-destructive" id="btn-clear-data">Delete All Data…</button>
+                <button type="button" class="btn-secondary hidden" id="btn-clear-cancel">Cancel</button>
+                <button type="button" class="btn-destructive hidden" id="btn-clear-confirm">Confirm Delete</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <script src="dashboard.js"></script>
+</body>
+</html>

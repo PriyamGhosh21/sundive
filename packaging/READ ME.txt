@@ -1,0 +1,57 @@
+SUNDIVE
+A Dynamic Island for Windows: focus timer, time tracker, music and quick controls.
+
+
+TO START
+
+1. Put this folder somewhere you will keep it, such as Documents\Sundive.
+2. Double-click sundive.exe.
+3. If Windows says it protected your PC, click "More info", then "Run anyway".
+   (The program is not code-signed.)
+   If it says "Smart App Control blocked" instead, there is no "Run anyway": that PC only
+   accepts signed programs, and this one cannot run while the setting is on.
+4. Rest the pointer on the bar at the top of the screen to open it, or press Ctrl+Alt+D.
+
+To quit, right-click the Sundive icon near the clock and choose "Quit Sundive".
+
+
+YOU NEED
+
+- Windows 10 (version 1809 or newer) or Windows 11, 64-bit. Tried only on Windows 11.
+- Microsoft Edge WebView2 Runtime, for the dashboard and the music player.
+  Windows 11 and most Windows 10 PCs already have it:
+  https://developer.microsoft.com/microsoft-edge/webview2/
+
+
+ONLY IF YOU WANT THESE
+
+Voice control
+  A microphone, and:
+  - Microsoft Visual C++ Redistributable:
+    https://aka.ms/vs/17/release/vc_redist.x64.exe
+  - whisper.cpp (https://github.com/ggml-org/whisper.cpp): put whisper-cli.exe, its DLL files
+    and ggml-base.en.bin in  %APPDATA%\Sundive\speech
+
+A natural spoken voice (Windows voices work without this)
+  Piper, release 2023.11.14-2 (https://github.com/rhasspy/piper/releases/tag/2023.11.14-2),
+  in  %APPDATA%\Sundive\speech\piper
+  and a voice (.onnx and .onnx.json) from
+  https://huggingface.co/rhasspy/piper-voices/tree/v1.0.0/en
+  in  %APPDATA%\Sundive\speech\voices
+  Piper also needs the Visual C++ Redistributable above.
+
+"Do it" (the computer carries out a task for you)
+  One of these, chosen in Settings: Claude Code or the Antigravity CLI signed in,
+  Ollama with a model that reads images, or an API key.
+
+Answering Claude Code or Codex from the island
+  Open PowerShell in this folder and run:  .\sundive.exe connect claude
+  (or  connect codex ). If you move the folder later, run it again.
+
+
+PRIVACY
+
+Your history stays on this PC, in %APPDATA%\Sundive. Weather, calendar, music and AI
+features go online only when you use them.
+
+The licences of the code inside are in the LICENSES folder.
