@@ -372,7 +372,7 @@
   function renderIsland(data) {
     const s = data.settings;
     islandStyle = s.island_mode === 'pill' ? 'pill' : 'notch';
-    const noun = islandStyle === 'pill' ? 'Pill' : 'Notch';
+    const noun = islandStyle === 'pill' ? 'Pill' : 'Dynamic Island';
     Object.entries(LOOKS).forEach(([name, format]) => {
       const input = document.getElementById(`look-${name}`);
       const value = s[`${islandStyle}_${name}`];

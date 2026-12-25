@@ -1456,7 +1456,7 @@ fn build_tray_menu() -> Menu {
     let _ = menu.append(&MenuItem::with_id("focus_50", "Start 50 min Focus", true, None));
     let _ = menu.append(&MenuItem::with_id("toggle_pause", "Pause / Resume", true, None));
     let _ = menu.append(&PredefinedMenuItem::separator());
-    let _ = menu.append(&MenuItem::with_id("toggle_mode", "Switch Notch / Floating Pill", true, None));
+    let _ = menu.append(&MenuItem::with_id("toggle_mode", "Switch Dynamic Island / Floating Pill", true, None));
     let _ = menu.append(&MenuItem::with_id("reset_position", "Reset Island Position", true, None));
     let _ = menu.append(&MenuItem::with_id("open_settings", "Settings…", true, None));
     let _ = menu.append(&PredefinedMenuItem::separator());

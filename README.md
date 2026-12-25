@@ -1,18 +1,18 @@
 <p align="center">
-  <img src="assets/sundive.png" alt="Sundive logo: a sun diving from the notch" width="96">
+  <img src="assets/sundive.png" alt="Sundive logo: a sun diving from the Dynamic Island" width="96">
 </p>
 
 <h1 align="center">Sundive for Windows</h1>
 
-<p align="center"><b>Tell your PC what to do, from an island at the top of the screen.</b><br>
+<p align="center"><b>Tell your PC what to do, from a Dynamic Island at the top of the screen.</b><br>
 AI control of your PC, voice, coding-agent approvals and a focus timer. Native Rust, local-first, open source.</p>
 
 ## AI control of your PC, powered by Freefall
 
 Say it or type it. A model you choose looks at your screen and works the mouse and keyboard until the task is done, with [Freefall](https://github.com/walidboulanouar/freefall)'s screen capture, input and safety rules built into the island.
 
-<p align="center"><img src="assets/demo/ai-control.gif" alt="The island listening to a task, listing each step, asking permission before sending an email, then finishing" width="860"></p>
-<p align="center"><sub>The island's AI control screens, animated with sample data. This is not a recording of a live task.</sub></p>
+<p align="center"><img src="assets/demo/hero.gif" alt="A Windows laptop with Sundive's Dynamic Island at the top of the screen: it listens to a task, lists each step, asks before sending an email, then starts a focus timer" width="900"></p>
+<p align="center"><sub>An illustration: the island as the app draws it, with sample data, on a drawn laptop. It is not a recording of a live task.</sub></p>
 
 - **Speak:** press `Ctrl+Alt+V` and say what you want. Your speech is turned into text on your PC ([one-time setup](#saying-the-task)).
 - **Or type:** write the task on the **Ask AI** card and press **Do it**.
@@ -52,9 +52,9 @@ Nothing else needs installing to start it.
 ## All features
 
 - **Native island**: a layered Win32 window drawn with Direct2D. Web views exist only while the dashboard or the music player is open.
-- **Notch or floating pill**: drag the closed bar to move it (the notch slides along the top edge). Size, width and opacity are adjustable; works across several displays.
+- **Dynamic Island or floating pill**: drag the closed bar to move it (the Dynamic Island slides along the top edge). Size, width and opacity are adjustable; works across several displays.
 - **Sun timer**: drag the sun along the arc to set 1 to 180 minutes (in the full menu, scrolling over it works too). During a session this changes the time left.
-- **Cards**: the opened island shows one card at a time: Timer, Clock, Controls, Calendar, Clipboard, Music, Weather, System, AI agents, Ask AI and Size & shape (notch or pill, size, width, opacity and the switches below). Scroll the wheel to move between them, or click one of the dots down the right side. Press the house button above the dots to make the current one the home card it opens to. The closed bar sums that card up, unless music or a running session has it; the clipboard summary shows a count, never the text.
+- **Cards**: the opened island shows one card at a time: Timer, Clock, Controls, Calendar, Clipboard, Music, Weather, System, AI agents, Ask AI and Size & shape (Dynamic Island or pill, size, width, opacity and the switches below). Scroll the wheel to move between them, or click one of the dots down the right side. Press the house button above the dots to make the current one the home card it opens to. The closed bar sums that card up, unless music or a running session has it; the clipboard summary shows a count, never the text.
 - **Peek on hover** (on by default): rest the pointer on the closed bar to open it; it closes when you move away.
 - **Auto-hide** and **Black top bar** (both off by default): shrink the closed bar to a sliver until the pointer comes near, or put a black strip across the top of the screen that other windows stay below.
 - **Agent approvals**: answer Claude Code and Codex permission prompts, and Claude Code questions, from the island (see below).

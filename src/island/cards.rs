@@ -208,7 +208,7 @@ fn clock(p: &mut Painter, m: &Model, area: Rect) {
 fn size(p: &mut Painter, m: &Model, v: &View, area: Rect) {
     let notch = m.notch();
     let half = (area.w - 16.0 - 72.0) / 2.0;
-    for (i, (mode, label)) in [(IslandMode::Notch, "Notch"), (IslandMode::Pill, "Pill")].into_iter().enumerate() {
+    for (i, (mode, label)) in [(IslandMode::Notch, "Dynamic Island"), (IslandMode::Pill, "Pill")].into_iter().enumerate() {
         let rect = Rect::new(area.x + i as f32 * (half + 8.0), area.y, half, 28.0);
         p.choice(rect, label, Hit::Style(mode), m.settings.island_mode == mode);
     }
