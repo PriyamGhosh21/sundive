@@ -9,10 +9,10 @@ AI control of your PC, voice, coding-agent approvals and a focus timer. Native R
 
 ## AI control of your PC, powered by Freefall
 
-Say it or type it. A model you choose looks at your screen and works the mouse and keyboard until the task is done, with [Freefall](https://github.com/walidboulanouar/freefall)'s screen capture, input and safety rules built into the island.
+Say it or type it. Sundive opens the apps it needs and works them: a model you choose looks at your screen and uses the mouse and keyboard until the task is done, with [Freefall](https://github.com/walidboulanouar/freefall)'s screen capture, input and safety rules built into the island.
 
-<p align="center"><img src="assets/demo/hero.gif" alt="A Windows laptop with Sundive's Dynamic Island at the top of the screen: it listens to a task, lists each step, asks before sending an email, then starts a focus timer" width="900"></p>
-<p align="center"><sub>An illustration: the island as the app draws it, with sample data, on a drawn laptop. It is not a recording of a live task.</sub></p>
+<p align="center"><img src="assets/demo/hero.gif" alt="A Windows laptop with Sundive: told to work out some hours and email the total, it opens Calculator and does the sum, opens Mail and writes the email, asks before sending, then a focus timer is started" width="900"></p>
+<p align="center"><sub>An illustration: the island as the app draws it, with sample data, on a drawn laptop with drawn apps. It is not a recording of a live task.</sub></p>
 
 - **Speak:** press `Ctrl+Alt+V` and say what you want. Your speech is turned into text on your PC ([one-time setup](#saying-the-task)).
 - **Or type:** write the task on the **Ask AI** card and press **Do it**.
