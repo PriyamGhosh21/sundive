@@ -1,98 +1,111 @@
 <p align="center">
-  <img src="assets/sundive.png" alt="Sundive logo: a sun diving from the Dynamic Island" width="96">
+  <img src="assets/banner.png" alt="Sundive, a Dynamic Island for Windows: tell your PC what to do. It works the apps and asks first." width="100%">
 </p>
 
-<h1 align="center">Sundive for Windows</h1>
+<h1 align="center">☀️ Sundive · A Dynamic Island for Windows</h1>
 
-<p align="center"><b>Tell your PC what to do, from a Dynamic Island at the top of the screen.</b><br>
-AI control of your PC, voice, coding-agent approvals and a focus timer. Native Rust, local-first, open source.</p>
+<p align="center"><b>A Dynamic Island that can use your PC for you, built natively in Rust. Say or type a task, a model you choose works the mouse and keyboard, and steps it marks as sending, buying or deleting wait for your <code>Allow</code>.</b></p>
 
-## AI control of your PC, powered by Freefall
+<p align="center">
+  <img src="https://img.shields.io/badge/Language-Rust-dea584" alt="Language: Rust">
+  <img src="https://img.shields.io/badge/Platform-Windows_10%20%7C%2011-0078d4" alt="Platform: Windows 10 and 11">
+  <img src="https://img.shields.io/badge/Screen_control-Freefall-ff8c3b" alt="Screen control: Freefall">
+  <img src="https://img.shields.io/badge/Voice-whisper.cpp_on_your_PC-7b61ff" alt="Voice: whisper.cpp on your PC">
+  <a href="https://github.com/PriyamGhosh21/sundive/releases"><img src="https://img.shields.io/badge/Download-2.8_MB-2ea44f" alt="Download: 2.8 MB"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-8a63d2" alt="License: MIT"></a>
+</p>
 
-Say it or type it. Sundive opens the apps it needs and works them: a model you choose looks at your screen and uses the mouse and keyboard until the task is done, with [Freefall](https://github.com/walidboulanouar/freefall)'s screen capture, input and safety rules built into the island.
+> I wanted to tell my PC what to do without opening another window. So I built an island at the top of the screen: I press `Ctrl+Alt+V`, say the task, and watch it get done. It also holds my coding agents' permission prompts and my focus timer, and it idles at 13 MB of private memory.
 
-<p align="center"><img src="assets/demo/hero.gif" alt="A Windows laptop with Sundive: told to work out some hours and email the total, it opens Calculator and does the sum, opens Mail and writes the email, asks before sending, then a focus timer is started" width="900"></p>
-<p align="center"><sub>An illustration: the island as the app draws it, with sample data, on a drawn laptop with drawn apps. It is not a recording of a live task.</sub></p>
+<div align="center">
+
+| **13 MB** | **2.8 MB** | **0** | **69** |
+|:---:|:---:|:---:|:---:|
+| private memory, idle<br><sub>102 MB working set</sub> | download<br><sub>unzip and run</sub> | web views while idle<br><sub>the island is Direct2D</sub> | tests passing<br><sub>16 more are skipped by default</sub> |
+
+</div>
+
+<p align="center">
+  <a href="#-see-it-happen">🔴 Demo video</a> ·
+  <a href="#-what-it-does">What It Does</a> ·
+  <a href="#-see-it-happen">See It Happen</a> ·
+  <a href="#-architecture">Architecture</a> ·
+  <a href="#-what-i-measured">Measured</a> ·
+  <a href="#-getting-started">Getting Started</a> ·
+  <a href="#%EF%B8%8F-limits">Limits</a> ·
+  <a href="#-faq">FAQ</a>
+</p>
+
+---
+
+## 🤔 What It Does
+
+Small jobs on a PC take many clicks: work out a number, open mail, type it in, send it. With Sundive you say the job once. It opens the apps it needs and works them, using [Freefall](https://github.com/walidboulanouar/freefall)'s screen capture, input and safety rules built into the island.
 
 - **Speak:** press `Ctrl+Alt+V` and say what you want. Your speech is turned into text on your PC ([one-time setup](#saying-the-task)).
 - **Or type:** write the task on the **Ask AI** card and press **Do it**.
 - **Bring your own model:** your Claude or Antigravity login, Ollama on your PC, NVIDIA NIM, or an API key.
-- **You stay in charge:** any click or key press stops it, and steps marked as sending, buying or deleting wait for your **Allow**. A model can miss one, so watch it work.
+- **You stay in charge:** any click or key press stops it, and steps marked as sending, buying, deleting or publishing wait for your **Allow**. A model can miss one, so watch it work.
+- **Coding agents:** Claude Code and Codex sessions each get a capsule. Allow or deny their permission prompts from the island.
+- **Focus timer:** drag the sun to set 1 to 180 minutes. The closed island keeps counting.
 
 [How to set it up](#screen-control-do-it) · [What is sent and what is kept off limits](#safety)
 
-## Answer your coding agents without leaving your work
+## 🎬 See It Happen
 
-Claude Code and Codex sessions each get a capsule beside the island. When one asks permission, **Allow** or **Deny** it right there.
+https://github.com/user-attachments/assets/72914b86-fff1-442a-b5e2-e61482d8f27b
+
+<sub>The demo film is an AI-animated illustration made from drawings of the island, with made-up apps and data. It is not a recording of a live task, and Sundive does not ask before every step, only before the ones marked above.</sub>
+
+### Answer your coding agents without leaving your work
 
 <p align="center"><img src="assets/demo/agents.gif" alt="Two agent capsules, then a permission card asking to run a command" width="860"></p>
 
-## A focus timer you can see
-
-Drag the sun along its arc to set the time. The closed island keeps counting while you work.
+### A focus timer you can see
 
 <p align="center"><img src="assets/demo/timer.gif" alt="Starting, pausing and stopping a focus session" width="860"></p>
 
-## Everything else, one scroll away
-
-Clock, calendar, weather, system load, Ask AI, size and shape, clipboard, music and more.
+### Everything else, one scroll away
 
 <p align="center"><img src="assets/demo/cards.gif" alt="Moving through the island's cards" width="860"></p>
 
-<sub>The three clips above are recorded from the app with sample data.</sub>
+<sub>These three clips are recorded from the app with sample data.</sub>
 
-## Download
+## 🏗 Architecture
 
-1. Get `Sundive-<version>-win-x64.zip` from this repository's **Releases** page.
+```mermaid
+flowchart TB
+    you([You]) -->|click, type| island["Island<br>layered Win32 window, Direct2D"]
+    you -->|Ctrl+Alt+V| voice["whisper.cpp<br>speech to text on your PC"]
+    voice --> pilot
+    island -->|Do it| pilot["Screen control loop<br>built on Freefall"]
+    pilot -->|screenshot and task| model["The model you choose<br>Claude, Antigravity, Ollama, NIM or an API"]
+    model -->|next step| pilot
+    pilot -->|sensitive step| island
+    pilot -->|mouse and keyboard| apps["Your Windows apps"]
+    agents["Claude Code and Codex hooks"] -->|127.0.0.1| island
+    mcp["MCP clients<br>timer, cards, media only"] --> island
+```
+
+## 📏 What I Measured
+
+| What | Result | How |
+|---|---|---|
+| Private memory, idle | 13.4 MB | release build, one reading on my own PC |
+| Total working set, idle | 102.4 MB | same reading, includes pages shared with other programs |
+| Child processes, idle | none | no web view is running until the dashboard or music player opens |
+| Download | 2.8 MB zip | `Sundive-0.1.0-win-x64.zip` |
+| Tests | 69 pass, 16 skipped by default | `cargo test` |
+
+## 🚀 Getting Started
+
+1. Get `Sundive-<version>-win-x64.zip` from the [Releases](https://github.com/PriyamGhosh21/sundive/releases) page.
 2. Unzip it, move the `Sundive` folder somewhere you will keep it, and double-click `sundive.exe`.
-3. The program is not code-signed. If Windows says it protected your PC, click **More info**, then **Run anyway**. A PC with Smart App Control on blocks unsigned programs and offers no way past.
+3. The program is not code-signed. If Windows says it protected your PC, click **More info**, then **Run anyway**.
 
 Nothing else needs installing to start it.
 
-## All features
-
-- **Native island**: a layered Win32 window drawn with Direct2D. Web views exist only while the dashboard or the music player is open.
-- **Dynamic Island or floating pill**: drag the closed bar to move it (the Dynamic Island slides along the top edge). Size, width and opacity are adjustable; works across several displays.
-- **Sun timer**: drag the sun along the arc to set 1 to 180 minutes (in the full menu, scrolling over it works too). During a session this changes the time left.
-- **Cards**: the opened island shows one card at a time: Timer, Clock, Controls, Calendar, Clipboard, Music, Weather, System, AI agents, Ask AI and Size & shape (Dynamic Island or pill, size, width, opacity and the switches below). Scroll the wheel to move between them, or click one of the dots down the right side. Press the house button above the dots to make the current one the home card it opens to. The closed bar sums that card up, unless music or a running session has it; the clipboard summary shows a count, never the text.
-- **Peek on hover** (on by default): rest the pointer on the closed bar to open it; it closes when you move away.
-- **Auto-hide** and **Black top bar** (both off by default): shrink the closed bar to a sliver until the pointer comes near, or put a black strip across the top of the screen that other windows stay below.
-- **Agent approvals**: answer Claude Code and Codex permission prompts, and Claude Code questions, from the island (see below).
-- **Screen control**: "Do it" lets a model you choose carry out a task on screen (see below).
-- **Calendar card**: today and its events beside a month grid. Takes private `.ics` links, iCloud public calendar links (`webcal://`) and files.
-- **Quick controls** (Controls card): Wi-Fi, Bluetooth, sound, microphone, keep awake, Liquid Glass, keyboard light, screenshot and volume.
-- **Full menu** with pages: Home, Timer, Music, Calendar, Clipboard, Agents and System.
-- **Cards from the bar**: charger and low battery, fully charged, Caps Lock, Windows notifications and usage limits. Each can be switched off.
-- **AI usage**: Claude tokens used in the last 5 hours, plus limit percentages from tools that report them, on the Agents page.
-- **Liquid Glass** (off by default): the desktop behind the island is blurred, with a glass rim.
-- **Keyboard light** (HP laptops, untested): a button on the System page. Windows asks for approval each time, because HP's firmware only answers an administrator.
-- **YouTube Music**: type a song in the box on the Music card and press Enter to search and play the top result in a player window, or use the button beside it to browse. Closing the window leaves music playing; the ✕ on the card closes the player. The island's title, play, skip and volume controls work through Windows' media controls.
-- **Motion**: the island springs between sizes, cards fade and rise into place, and the sun, rings and sliders sweep to their values. All of it is off when Windows' animation effects are off.
-- **Live activities**: music keeps the bar; every agent session and the timer get their own capsule.
-- **Automatic, private time tracking**: foreground app, project name for editors, and browser domain only. Pauses when idle.
-- **Drift nudges, focus sounds, dashboard** with planner, achievements, site rules and CSV export.
-
-## Requirements
-
-**To run it** (the release build has the C runtime built in):
-
-- Windows 10 version 1809 or newer, or Windows 11, 64-bit. Built and tried only on Windows 11.
-- [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) for the dashboard and music player. Windows 11 and most Windows 10 PCs have it.
-
-**Only for the feature named:**
-
-| Feature | Needs |
-|---|---|
-| Voice control | A microphone, whisper.cpp with `ggml-base.en.bin` (see [Saying the task](#saying-the-task)) and the [Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe) |
-| Natural spoken voice | Piper, a voice file and the Visual C++ Redistributable; Windows voices work without it |
-| Do it | One of: Claude Code or Antigravity CLI signed in, Ollama with a vision model, or an API key |
-| Agent approvals | Claude Code or Codex, then `sundive connect claude` or `sundive connect codex` |
-| YouTube Music, weather, calendar | Internet; a city for weather, an `.ics` link or file for the calendar |
-| Keyboard light | Some HP laptops, and approval each time |
-
-**To build it:** [Rust](https://rustup.rs) 1.88 or newer and Visual Studio Build Tools with the C++ workload and a Windows SDK.
-
-## Screen control ("Do it")
+### Screen control ("Do it")
 
 Type a task on the **Ask AI** card and press **Do it**: a model you choose sees your screen and works the mouse and
 keyboard until the task is done. Set it up in **Settings > Screen Control**: Claude, OpenAI, OpenRouter, Gemini, Ollama,
@@ -100,7 +113,7 @@ LM Studio or any chat-completions address (HTTPS, or a model on this PC). Your A
 Manager and is only sent to the address it was saved for. A model can click the wrong thing, so start with simple
 tasks and watch it work.
 
-### Ollama and NVIDIA NIM
+#### Ollama and NVIDIA NIM
 
 **Ollama (this PC)** keeps everything on the computer. Leave **Model** empty and Sundive uses the first installed
 model that can see pictures. It talks to Ollama's own chat API, with thinking off and room for a whole screen.
@@ -111,7 +124,7 @@ or a hosted service for anything that matters.
 [build.nvidia.com](https://build.nvidia.com), and save it there. It starts with `nvidia/nemotron-3.5-super-vl-120b-a12b`, an early-access model. For a NIM
 container on this PC, set the address to `http://localhost:8000/v1` and leave **Model** empty.
 
-### Saying the task
+#### Saying the task
 
 Press **Ctrl+Alt+V**, or the mic button on the Ask AI card, and say what you want done. Sundive stops listening
 when you pause (or press the key again), shows what it heard, and runs it with **Do it**. Steps that send, delete
@@ -140,7 +153,7 @@ A plain "open calculator" or "launch Chrome" is done straight through the Start 
 last task, with the model's replies and what was done, is kept in `%APPDATA%\Sundive\last-task.log` so a
 failure can be looked into; it stays on this PC and is replaced by the next task.
 
-### Using your Claude or Antigravity login
+#### Using your Claude or Antigravity login
 
 No API key is needed for either. Pick **Claude (your login)** or **Antigravity (your login)** in Settings, after
 installing the maker's tool and signing in to it once:
@@ -161,7 +174,7 @@ sandbox on and is stopped if it reaches for anything but the screenshot. Google 
 Antigravity, screenshots included, unless you opt out in its settings. In testing, a step took about 10 seconds and
 25,000 tokens of quota, and each step is saved as a conversation in Antigravity.
 
-### Safety
+#### Safety
 
 - **Stopping:** any click or key press of yours stops it, as do **Stop** on the card and **Stop task** on a question.
 - **Asking first:** steps the model marks as sending, buying, deleting or publishing, and risky key combinations (close,
@@ -169,13 +182,13 @@ Antigravity, screenshots included, unless you opt out in its settings. In testin
 - **Kept off:** Sundive itself, terminals, password managers, password boxes, Claude's window and Windows security
   prompts. Dangerous shell commands are refused. Password manager windows are blacked out of screenshots.
 - **What is sent:** each step sends a screenshot of the display in use, with everything else visible on it.
-- **Starting:** only a real click or key press on the island starts it. No command, MCP tool or web page can.
+- **Starting:** the **Do it** button, the mic button and **Allow** accept only a real click or key press, and no command or MCP tool starts a task. The `Ctrl+Alt+V` shortcut does not have that check yet, so another program that sends the combination could start it listening.
 
 The screen capture, input, command grammar and safety rules are from
 [Freefall](https://github.com/walidboulanouar/freefall) (MIT); the instructions to the model are adapted from
 [Opensky](https://github.com/saadkamal/opensky) (MIT). See `vendor/NOTICE.md`.
 
-## Answering agents from the island
+### Answering agents from the island
 
 Connect once, then start a new agent session:
 
@@ -195,7 +208,7 @@ Codex also asks you to trust new hooks under `/hooks`.
 
 Antigravity and Cursor are not supported: Antigravity's hooks cannot tell a blocked call from any other, and Cursor's were not checked.
 
-## Ask AI and outside control
+### Ask AI and outside control
 
 The **Ask AI** card passes what you type to a command you choose in **Settings > AI Assistants**, such as `claude -p` or
 `codex exec -`, and shows the reply. `{task}` in the command is replaced by the request; otherwise it is sent as input.
@@ -210,16 +223,7 @@ claude mcp add sundive -- "C:\path\to\sundive.exe" mcp
 It can read status, start, pause and finish focus sessions, open a card, show a message, set the volume and control playback.
 It cannot answer permission prompts, read the clipboard, run programs or change settings.
 
-## Shortcuts
-
-- `Ctrl+Alt+D`: open or close the island from anywhere
-- `Ctrl+Alt+V`: say a task
-- `Tab`, `Enter`, `Space`: move between controls and press them
-- Left and right arrows: adjust the focused sun arc or slider
-- Up and down arrows, or Page Up and Page Down: change card
-- `Esc`: close the open strip, then the island
-
-## CLI & agent hooks
+### CLI & agent hooks
 
 ```powershell
 sundive agent start --name claude --message "Running tests"
@@ -237,7 +241,7 @@ sundive open
 Add `--hook` when a Claude Code hook runs the command: the session id and folder name are read from the JSON on
 standard input, so each session gets its own capsule. Scripts can pass `--session ID --project NAME` instead.
 
-## AI usage limits
+### AI usage limits
 
 Claude Code in a terminal can report its limits through its status line. In `~/.claude/settings.json`:
 
@@ -253,7 +257,96 @@ sundive usage --name Codex --window 5-hour --percent 82
 
 A card appears when a limit first passes 80% and again at 95%.
 
-## Local data and network
+## ⚠️ Limits
+
+- **Not code-signed.** A PC with Smart App Control on blocks unsigned programs and offers no way past.
+- **Tried only on Windows 11.** It is built for Windows 10 version 1809 and newer, but I have not run it there.
+- **Screenshots leave your PC** with any model that isn't local: each step sends the display in use, with everything on it.
+- **Models make mistakes.** A model can click the wrong thing or fail to mark a sensitive step. Small local ones such as `qwen3-vl:2b` often click the wrong place.
+- **`Ctrl+Alt+V` is not protected** against software-sent input yet. The Allow, Do it and mic buttons are.
+- **Voice is English only** and needs a one-time whisper.cpp setup.
+- **Agent approvals cover Claude Code and Codex.** Antigravity and Cursor are not supported.
+- **Keyboard light** is for some HP laptops and is untested.
+
+## ❓ FAQ
+
+**Can an AI press Allow by itself?**
+The button ignores input that Windows does not report as coming from a physical device, so clicks sent by software don't count.
+
+**Do I need an API key?**
+No. You can use your Claude or Antigravity login, or a vision model in Ollama.
+
+**Is my voice sent anywhere?**
+No. whisper.cpp writes it out on your PC, and the recording is deleted afterwards. The task text then goes to the model you chose.
+
+**Is my time tracking uploaded?**
+No. It stays in a file in `%APPDATA%`.
+
+## 📚 Reference
+
+<details>
+<summary><b>All features</b></summary>
+
+- **Native island**: a layered Win32 window drawn with Direct2D. Web views exist only while the dashboard or the music player is open.
+- **Dynamic Island or floating pill**: drag the closed bar to move it (the Dynamic Island slides along the top edge). Size, width and opacity are adjustable; works across several displays.
+- **Sun timer**: drag the sun along the arc to set 1 to 180 minutes (in the full menu, scrolling over it works too). During a session this changes the time left.
+- **Cards**: the opened island shows one card at a time: Timer, Clock, Controls, Calendar, Clipboard, Music, Weather, System, AI agents, Ask AI and Size & shape (Dynamic Island or pill, size, width, opacity and the switches below). Scroll the wheel to move between them, or click one of the dots down the right side. Press the house button above the dots to make the current one the home card it opens to. The closed bar sums that card up, unless music or a running session has it; the clipboard summary shows a count, never the text.
+- **Peek on hover** (on by default): rest the pointer on the closed bar to open it; it closes when you move away.
+- **Auto-hide** and **Black top bar** (both off by default): shrink the closed bar to a sliver until the pointer comes near, or put a black strip across the top of the screen that other windows stay below.
+- **Agent approvals**: answer Claude Code and Codex permission prompts, and Claude Code questions, from the island (see below).
+- **Screen control**: "Do it" lets a model you choose carry out a task on screen (see below).
+- **Calendar card**: today and its events beside a month grid. Takes private `.ics` links, iCloud public calendar links (`webcal://`) and files.
+- **Quick controls** (Controls card): Wi-Fi, Bluetooth, sound, microphone, keep awake, Liquid Glass, keyboard light, screenshot and volume.
+- **Full menu** with pages: Home, Timer, Music, Calendar, Clipboard, Agents and System.
+- **Cards from the bar**: charger and low battery, fully charged, Caps Lock, Windows notifications and usage limits. Each can be switched off.
+- **AI usage**: Claude tokens used in the last 5 hours, plus limit percentages from tools that report them, on the Agents page.
+- **Liquid Glass** (off by default): the desktop behind the island is blurred, with a glass rim.
+- **Keyboard light** (HP laptops, untested): a button on the System page. Windows asks for approval each time, because HP's firmware only answers an administrator.
+- **YouTube Music**: type a song in the box on the Music card and press Enter to search and play the top result in a player window, or use the button beside it to browse. Closing the window leaves music playing; the ✕ on the card closes the player. The island's title, play, skip and volume controls work through Windows' media controls.
+- **Motion**: the island springs between sizes, cards fade and rise into place, and the sun, rings and sliders sweep to their values. All of it is off when Windows' animation effects are off.
+- **Live activities**: music keeps the bar; every agent session and the timer get their own capsule.
+- **Automatic, private time tracking**: foreground app, project name for editors, and browser domain only. Pauses when idle.
+- **Drift nudges, focus sounds, dashboard** with planner, achievements, site rules and CSV export.
+
+</details>
+
+<details>
+<summary><b>Requirements</b></summary>
+
+**To run it** (the release build has the C runtime built in):
+
+- Windows 10 version 1809 or newer, or Windows 11, 64-bit. Built and tried only on Windows 11.
+- [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) for the dashboard and music player. Windows 11 and most Windows 10 PCs have it.
+
+**Only for the feature named:**
+
+| Feature | Needs |
+|---|---|
+| Voice control | A microphone, whisper.cpp with `ggml-base.en.bin` (see [Saying the task](#saying-the-task)) and the [Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe) |
+| Natural spoken voice | Piper, a voice file and the Visual C++ Redistributable; Windows voices work without it |
+| Do it | One of: Claude Code or Antigravity CLI signed in, Ollama with a vision model, or an API key |
+| Agent approvals | Claude Code or Codex, then `sundive connect claude` or `sundive connect codex` |
+| YouTube Music, weather, calendar | Internet; a city for weather, an `.ics` link or file for the calendar |
+| Keyboard light | Some HP laptops, and approval each time |
+
+**To build it:** [Rust](https://rustup.rs) 1.88 or newer and Visual Studio Build Tools with the C++ workload and a Windows SDK.
+
+</details>
+
+<details>
+<summary><b>Shortcuts</b></summary>
+
+- `Ctrl+Alt+D`: open or close the island from anywhere
+- `Ctrl+Alt+V`: say a task
+- `Tab`, `Enter`, `Space`: move between controls and press them
+- Left and right arrows: adjust the focused sun arc or slider
+- Up and down arrows, or Page Up and Page Down: change card
+- `Esc`: close the open strip, then the island
+
+</details>
+
+<details>
+<summary><b>Local data and network</b></summary>
 
 History and settings stay in `%APPDATA%\Sundive\data.json`. An install from when the app was called Day Glass keeps using `%APPDATA%\DayGlassWin`, speech files and music sign-in included. Export or delete them in **Settings › Privacy & Local Data**.
 
@@ -269,7 +362,10 @@ History and settings stay in `%APPDATA%\Sundive\data.json`. An install from when
 - Screen control sends screenshots and your task to the model service you chose, only while a task runs. With Antigravity, the screenshot sits in a temporary folder while the tool reads it, then is deleted.
 - Nothing else leaves the PC. The CLI talks to the app over `127.0.0.1:47831`.
 
-## Build & Run
+</details>
+
+<details>
+<summary><b>Build and run from source</b></summary>
 
 ```powershell
 cargo test
@@ -289,7 +385,9 @@ To try that download on a clean Windows in Windows Sandbox:
 .\packaging\sandbox-test.ps1
 ```
 
+</details>
+
 ## Credits and licence
 
 Sundive is [MIT licensed](LICENSE). The screen control builds on [Freefall](https://github.com/walidboulanouar/freefall)
-and [Opensky](https://github.com/saadkamal/opensky) (both MIT); see [vendor/NOTICE.md](vendor/NOTICE.md).
+and [Opensky](https://github.com/saadkamal/opensky) (both MIT); see [vendor/NOTICE.md](vendor/NOTICE.md). I built it with Claude Code as my pair programmer.
