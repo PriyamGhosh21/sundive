@@ -26,7 +26,7 @@
 </div>
 
 <p align="center">
-  <a href="#-see-it-happen">🔴 Demo video</a> ·
+  <a href="#-see-it-happen">🔴 Demo</a> ·
   <a href="#-what-it-does">What It Does</a> ·
   <a href="#-see-it-happen">See It Happen</a> ·
   <a href="#-architecture">Architecture</a> ·
@@ -53,9 +53,8 @@ Small jobs on a PC take many clicks: work out a number, open mail, type it in, s
 
 ## 🎬 See It Happen
 
-https://github.com/user-attachments/assets/72914b86-fff1-442a-b5e2-e61482d8f27b
-
-<sub>The demo film is an AI-animated illustration made from drawings of the island, with made-up apps and data. It is not a recording of a live task, and Sundive does not ask before every step, only before the ones marked above.</sub>
+<p align="center"><img src="assets/demo/sundive-devto.gif" alt="The Sundive island listening to a task, opening Calculator and Mail, asking before it sends, showing coding agents and running a focus timer" width="900"></p>
+<p align="center"><sub>An illustration: the island comes from the app's own drawing code, the apps under it are drawn and the data is made up. It is not a recording of a live task.</sub></p>
 
 ### Answer your coding agents without leaving your work
 
