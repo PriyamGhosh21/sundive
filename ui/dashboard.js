@@ -409,6 +409,7 @@
     document.getElementById('sw-usage').setAttribute('aria-checked', String(!!s.usage_alerts));
     document.getElementById('sw-glass').setAttribute('aria-checked', String(!!s.liquid_glass));
     document.getElementById('set-home-card').value = s.home_card || 'timer';
+    document.getElementById('set-bar-art').value = s.bar_art || '';
     document.getElementById('sw-peek').setAttribute('aria-checked', String(!!s.hover_peek));
     document.getElementById('sw-autohide').setAttribute('aria-checked', String(!!s.auto_hide));
     document.getElementById('sw-blackbar').setAttribute('aria-checked', String(!!s.black_bar));
@@ -465,6 +466,9 @@
   document.getElementById('btn-try-voice').addEventListener('click', () => send({ type: 'try_voice' }));
   document.getElementById('set-home-card').addEventListener('change', (e) => {
     send({ type: 'update_setting', key: 'home_card', value: e.target.value });
+  });
+  document.getElementById('set-bar-art').addEventListener('change', (e) => {
+    send({ type: 'update_setting', key: 'bar_art', value: e.target.value });
   });
   document.getElementById('set-display').addEventListener('change', (e) => {
     send({ type: 'update_setting', key: 'display', value: e.target.value });

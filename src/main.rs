@@ -9,6 +9,7 @@ mod connect;
 mod app_state;
 mod categorize;
 mod clipboard;
+mod cursor;
 mod feeds;
 mod ipc;
 mod island;
@@ -17,10 +18,12 @@ mod media;
 mod model;
 mod noise;
 mod notify;
+mod picture;
 mod pilot;
 mod player;
 mod voice;
 mod speech;
+mod shelf;
 mod store;
 mod system;
 mod tracker;
@@ -76,6 +79,9 @@ enum UserEvent {
     /// Windows refused a toggle: the settings page that can do it.
     SystemBlocked(&'static str),
     Clipboard(History),
+    Shelf(shelf::Shelf),
+    /// What the file picker came back with.
+    Chosen(Vec<String>),
     Weather(Arc<WeatherState>),
     Calendar(Arc<CalendarState>),
     Watch(watch::Change),
@@ -122,6 +128,25 @@ enum UiMessage {
     System { cmd: SystemCmd },
     #[serde(skip_deserializing)]
     ClearClipboard,
+    #[serde(skip_deserializing)]
+    PinClip { id: u64 },
+    #[serde(skip_deserializing)]
+    RemoveClip { id: u64 },
+    /// A link the user copied, opened from the clipboard page.
+    #[serde(skip_deserializing)]
+    OpenLink { url: String },
+    #[serde(skip_deserializing)]
+    AddFiles { paths: Vec<String> },
+    #[serde(skip_deserializing)]
+    ChooseFiles,
+    #[serde(skip_deserializing)]
+    OpenFile { path: String },
+    #[serde(skip_deserializing)]
+    ShowFile { path: String },
+    #[serde(skip_deserializing)]
+    RemoveFile { path: String },
+    #[serde(skip_deserializing)]
+    ClearFiles,
     #[serde(skip_deserializing)]
     OpenUrl { url: String },
     #[serde(skip_deserializing)]
@@ -484,6 +509,17 @@ fn run_gui() {
     let clipboard = clipboard::spawn(history_on, move |history| {
         let _ = clipboard_proxy.send_event(UserEvent::Clipboard(history));
     });
+    let shelf_proxy = proxy.clone();
+    let shelf = shelf::spawn(move |shelf| {
+        let _ = shelf_proxy.send_event(UserEvent::Shelf(shelf));
+    });
+    // A run that ended badly may have left Sundive's pointers on; this puts them right.
+    let pointer = cursor::Pointer::new(shared_state.lock().unwrap().data_dir.clone());
+    let crashed = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        cursor::restore_after_crash();
+        crashed(info);
+    }));
     let watch_proxy = proxy.clone();
     watch::spawn(move |change| {
         let _ = watch_proxy.send_event(UserEvent::Watch(change));
@@ -517,6 +553,11 @@ fn run_gui() {
         media_control,
         system,
         clipboard,
+        shelf,
+        shelf_sent: Vec::new(),
+        shelf_open: false,
+        choosing: false,
+        pointer,
         feeds,
         notifications,
         usage_scan,
@@ -636,6 +677,21 @@ fn run_gui() {
                     app.live.clipboard = history;
                     app.refresh_island();
                 }
+                UserEvent::Shelf(shelf) => {
+                    app.live.shelf = shelf;
+                    app.refresh_island();
+                }
+                UserEvent::Chosen(paths) => {
+                    app.choosing = false;
+                    if !paths.is_empty() {
+                        app.island.show_page(island::scene::Page::Files);
+                        let mut guard = app.state.lock().unwrap();
+                        guard.change_shelf(|list| shelf::add(list, &paths));
+                        guard.phase = IslandPhase::Full;
+                        drop(guard);
+                        app.refresh();
+                    }
+                }
                 UserEvent::Watch(change) => {
                     let settings = app.state.lock().unwrap().data.settings.clone();
                     let card = match change {
@@ -745,6 +801,7 @@ fn run_gui() {
         }
         *control_flow = match app.island.next_deadline() {
             _ if quit => {
+                app.pointer.restore();
                 app.island.shut_down();
                 ControlFlow::Exit
             }
@@ -772,6 +829,13 @@ struct App {
     media_control: std::sync::mpsc::Sender<MediaCmd>,
     system: System,
     clipboard: clipboard::Control,
+    /// Where the shelf's paths go to be read, the last ones sent, and whether it was on show.
+    shelf: std::sync::mpsc::Sender<Vec<String>>,
+    shelf_sent: Vec<String>,
+    shelf_open: bool,
+    /// The file picker is up.
+    choosing: bool,
+    pointer: cursor::Pointer,
     feeds: Feeds,
     notifications: notify::Notifications,
     usage_scan: usage::Scanner,
@@ -804,10 +868,18 @@ impl App {
             let noise = if paused { NoiseKind::Off } else { settings.ambient_noise };
             self.detect_builds.store(settings.detect_builds, Ordering::Relaxed);
             self.clipboard.set_enabled(settings.clipboard_history);
+            self.pointer.configure(settings.pointer_on.then(|| cursor::config(settings)));
+            // Read again each time the menu opens: files may have moved or changed.
+            let full = state.phase == IslandPhase::Full;
+            if self.shelf_sent != settings.shelf || (full && !self.shelf_open) {
+                self.shelf_sent.clone_from(&settings.shelf);
+                let _ = self.shelf.send(settings.shelf.clone());
+            }
+            self.shelf_open = full;
             self.feeds.configure(&settings.weather_city, &settings.calendar_url);
             let open = matches!(state.phase, IslandPhase::Expanded | IslandPhase::Full);
             // A summary in the closed bar needs readings too, only less often.
-            let home = island::scene::Card::from_key(&settings.home_card).unwrap_or_default();
+            let home = island::scene::home_of(&settings);
             let summed = matches!(home, island::scene::Card::Controls | island::scene::Card::System);
             self.system.watch(match () {
                 _ if open => system::Watch::Fast,
@@ -1290,6 +1362,43 @@ impl App {
                 self.clipboard.clear();
                 return false;
             }
+            UiMessage::PinClip { id } => {
+                self.clipboard.pin(id);
+                return false;
+            }
+            UiMessage::RemoveClip { id } => {
+                self.clipboard.remove(id);
+                return false;
+            }
+            UiMessage::OpenLink { url } => {
+                let url = if url.starts_with("www.") { format!("https://{url}") } else { url };
+                if clipboard::is_link(&url) {
+                    self.state.lock().unwrap().phase = IslandPhase::Compact;
+                    windows_shell::open_uri(&url);
+                }
+            }
+            UiMessage::AddFiles { paths } => self.state.lock().unwrap().change_shelf(|list| shelf::add(list, &paths)),
+            UiMessage::ChooseFiles => {
+                if !self.choosing {
+                    self.choosing = true;
+                    // The panel is above other windows, so it makes way for the picker.
+                    self.state.lock().unwrap().phase = IslandPhase::Compact;
+                    let proxy = self.proxy.clone();
+                    shelf::choose(move |paths| {
+                        let _ = proxy.send_event(UserEvent::Chosen(paths));
+                    });
+                }
+            }
+            UiMessage::OpenFile { path } => {
+                self.state.lock().unwrap().phase = IslandPhase::Compact;
+                windows_shell::open_uri(&path);
+            }
+            UiMessage::ShowFile { path } => {
+                self.state.lock().unwrap().phase = IslandPhase::Compact;
+                windows_shell::show_in_folder(&path);
+            }
+            UiMessage::RemoveFile { path } => self.state.lock().unwrap().change_shelf(|list| list.retain(|p| *p != path)),
+            UiMessage::ClearFiles => self.state.lock().unwrap().change_shelf(Vec::clear),
             UiMessage::OpenUrl { url } => {
                 if url.starts_with("https://") {
                     self.state.lock().unwrap().phase = IslandPhase::Compact;

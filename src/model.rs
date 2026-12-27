@@ -132,6 +132,27 @@ pub struct Settings {
     /// The model "Do it" uses to work the screen; both empty until the user sets them.
     pub pilot_url: String,
     pub pilot_model: String,
+    /// The cards of the middle view, in order.
+    pub cards: Vec<String>,
+    /// The blocks on My card, in order.
+    pub my_card: Vec<String>,
+    /// The pixel picture in the closed bar; empty for none.
+    pub bar_art: String,
+    /// The widgets on the full menu's Home page, in order.
+    pub home_widgets: Vec<String>,
+    /// Clicking the closed bar opens the Home page rather than the card.
+    pub open_home: bool,
+    /// The files set aside on the shelf, newest first.
+    pub shelf: Vec<String>,
+    /// Sundive's own mouse pointers, while the app runs.
+    pub pointer_on: bool,
+    pub pointer_style: String,
+    /// Colours as 0xRRGGBB.
+    pub pointer_color: u32,
+    pub pointer_outline_auto: bool,
+    pub pointer_outline: u32,
+    /// Pixels at 100% display scaling.
+    pub pointer_size: u32,
 }
 
 impl Default for Settings {
@@ -182,6 +203,23 @@ impl Default for Settings {
             ai_command: String::new(),
             pilot_url: String::new(),
             pilot_model: String::new(),
+            cards: [
+                "timer", "mine", "clock", "controls", "calendar", "clipboard", "music", "weather", "system", "agents",
+                "ask", "size",
+            ]
+            .map(String::from)
+            .to_vec(),
+            bar_art: String::new(),
+            my_card: ["clock", "weather", "controls", "music"].map(String::from).to_vec(),
+            home_widgets: ["music", "weather", "today", "focus", "clipboard", "system"].map(String::from).to_vec(),
+            open_home: false,
+            shelf: Vec::new(),
+            pointer_on: false,
+            pointer_style: "classic".to_string(),
+            pointer_color: 0xffffff,
+            pointer_outline_auto: true,
+            pointer_outline: 0x111114,
+            pointer_size: 32,
         }
     }
 }

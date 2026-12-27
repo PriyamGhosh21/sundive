@@ -10,7 +10,13 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::System::LibraryLoader::GetProcAddress;
 use windows::core::s;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::UI::Shell::{ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA, SHAppBarMessage};
+use windows::Win32::System::Com::{IBindCtx, IDataObject};
+use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_LINK, IDropSource, OleInitialize};
+use windows::Win32::UI::Shell::{
+    ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA, BHID_DataObject, DragAcceptFiles, DragFinish,
+    DragQueryFileW, HDROP, IShellItem, SHAppBarMessage, SHCreateItemFromParsingName, SHDoDragDrop,
+};
+use windows::core::HSTRING;
 use windows::Win32::Graphics::Gdi::{
     BLACK_BRUSH, GetStockObject, HBRUSH, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MONITORINFOEXW,
     MonitorFromPoint, MonitorFromWindow,
@@ -24,17 +30,19 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_EXSTYLE, GWLP_USERDATA, GetCursorPos, GetForegroundWindow,
-    GetWindowLongPtrW, HWND_TOPMOST, IDC_ARROW, IDC_HAND, LoadCursorW, MA_NOACTIVATE, RegisterClassExW, SW_HIDE,
+    GetWindowLongPtrW, HWND_TOPMOST, PostMessageW, IDC_ARROW, IDC_HAND, LoadCursorW, MA_NOACTIVATE, RegisterClassExW, SW_HIDE,
     SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetCursor, SetForegroundWindow, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, WM_CAPTURECHANGED, WM_CHAR, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN,
+    SetWindowPos, ShowWindow, WM_CAPTURECHANGED, WM_CHAR, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_SETCURSOR, WNDCLASSEXW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{BOOL, w};
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
+/// Posted to ourselves, so the drag runs from the window and not from inside the event loop.
+const WM_DRAG_OUT: u32 = 0x8000 + 40;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum WinEvent {
     /// Pointer position in window pixels.
     Move(i32, i32),
@@ -47,6 +55,10 @@ pub enum WinEvent {
     Char(u16),
     Blur,
     Displays,
+    /// Files were dropped on the island.
+    Dropped(Vec<String>),
+    /// A file dragged out of the island has been let go.
+    DragEnded,
 }
 
 type Sink = Box<dyn Fn(isize, WinEvent)>;
@@ -54,6 +66,41 @@ type Sink = Box<dyn Fn(isize, WinEvent)>;
 thread_local! {
     static SINK: RefCell<Option<Sink>> = const { RefCell::new(None) };
     static TRACKING: Cell<isize> = const { Cell::new(0) };
+    static DRAGGED: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Drags a file out of the island once the current message has been handled.
+pub fn start_drag(hwnd: HWND, path: String) {
+    DRAGGED.with(|d| *d.borrow_mut() = Some(path));
+    unsafe {
+        let _ = PostMessageW(Some(hwnd), WM_DRAG_OUT, WPARAM(0), LPARAM(0));
+    }
+}
+
+/// Hands the file to whatever it is let go over. It is copied or linked, never moved.
+fn drag_out(hwnd: HWND, path: &str) -> windows::core::Result<()> {
+    unsafe {
+        OleInitialize(None)?;
+        let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path), None::<&IBindCtx>)?;
+        let data: IDataObject = item.BindToHandler(None::<&IBindCtx>, &BHID_DataObject)?;
+        SHDoDragDrop(Some(hwnd), &data, None::<&IDropSource>, DROPEFFECT_COPY | DROPEFFECT_LINK)?;
+        Ok(())
+    }
+}
+
+fn dropped_files(drop: HDROP) -> Vec<String> {
+    unsafe {
+        let count = DragQueryFileW(drop, u32::MAX, None);
+        let paths = (0..count.min(64))
+            .filter_map(|i| {
+                let mut name = vec![0u16; DragQueryFileW(drop, i, None) as usize + 1];
+                let length = DragQueryFileW(drop, i, Some(&mut name)) as usize;
+                (length > 0).then(|| String::from_utf16_lossy(&name[..length]))
+            })
+            .collect();
+        DragFinish(drop);
+        paths
+    }
 }
 
 pub fn set_sink(sink: impl Fn(isize, WinEvent) + 'static) {
@@ -120,6 +167,19 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wparam: WPARAM, lp
         WM_CHAR => emit(hwnd, WinEvent::Char(wparam.0 as u16)),
         WM_KILLFOCUS => emit(hwnd, WinEvent::Blur),
         WM_DISPLAYCHANGE | WM_DPICHANGED => emit(hwnd, WinEvent::Displays),
+        WM_DROPFILES => {
+            let paths = dropped_files(HDROP(wparam.0 as *mut c_void));
+            emit(hwnd, WinEvent::Dropped(paths));
+        }
+        WM_DRAG_OUT => {
+            if let Some(path) = DRAGGED.with(|d| d.borrow_mut().take()) {
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
+                let _ = drag_out(hwnd, &path);
+                emit(hwnd, WinEvent::DragEnded);
+            }
+        }
         WM_SETCURSOR => unsafe {
             let hand = GetWindowLongPtrW(hwnd, GWLP_USERDATA) == 1;
             if let Ok(cursor) = LoadCursorW(None, if hand { IDC_HAND } else { IDC_ARROW }) {
@@ -144,7 +204,7 @@ pub fn create_window() -> Option<HWND> {
         };
         // Fails harmlessly once the class exists.
         RegisterClassExW(&class);
-        CreateWindowExW(
+        let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             w!("DayGlassIsland"),
             w!("Sundive Island"),
@@ -158,7 +218,9 @@ pub fn create_window() -> Option<HWND> {
             Some(instance.into()),
             None,
         )
-        .ok()
+        .ok()?;
+        DragAcceptFiles(hwnd, true);
+        Some(hwnd)
     }
 }
 

@@ -11,7 +11,7 @@
   <img src="https://img.shields.io/badge/Platform-Windows_10%20%7C%2011-0078d4" alt="Platform: Windows 10 and 11">
   <img src="https://img.shields.io/badge/Screen_control-Freefall-ff8c3b" alt="Screen control: Freefall">
   <img src="https://img.shields.io/badge/Voice-whisper.cpp_on_your_PC-7b61ff" alt="Voice: whisper.cpp on your PC">
-  <a href="https://github.com/PriyamGhosh21/sundive/releases"><img src="https://img.shields.io/badge/Download-2.8_MB-2ea44f" alt="Download: 2.8 MB"></a>
+  <a href="https://github.com/PriyamGhosh21/sundive/releases"><img src="https://img.shields.io/badge/Download-3.0_MB-2ea44f" alt="Download: 3.0 MB"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-8a63d2" alt="License: MIT"></a>
 </p>
 
@@ -19,7 +19,7 @@
 
 <div align="center">
 
-| **13 MB** | **2.8 MB** | **0** | **69** |
+| **13 MB** | **3.0 MB** | **0** | **83** |
 |:---:|:---:|:---:|:---:|
 | private memory, idle<br><sub>102 MB working set</sub> | download<br><sub>unzip and run</sub> | web views while idle<br><sub>the island is Direct2D</sub> | tests passing<br><sub>16 more are skipped by default</sub> |
 
@@ -90,11 +90,11 @@ flowchart TB
 
 | What | Result | How |
 |---|---|---|
-| Private memory, idle | 13.4 MB | release build, one reading on my own PC |
+| Private memory, idle | 13.4 MB | 0.1.0 release build, one reading on my own PC |
 | Total working set, idle | 102.4 MB | same reading, includes pages shared with other programs |
 | Child processes, idle | none | no web view is running until the dashboard or music player opens |
-| Download | 2.8 MB zip | `Sundive-0.1.0-win-x64.zip` |
-| Tests | 69 pass, 16 skipped by default | `cargo test` |
+| Download | 3.0 MB zip | `Sundive-0.2.0-win-x64.zip` |
+| Tests | 83 pass, 16 skipped by default | `cargo test` |
 
 ## 🚀 Getting Started
 
@@ -289,14 +289,18 @@ No. It stays in a file in `%APPDATA%`.
 - **Native island**: a layered Win32 window drawn with Direct2D. Web views exist only while the dashboard or the music player is open.
 - **Dynamic Island or floating pill**: drag the closed bar to move it (the Dynamic Island slides along the top edge). Size, width and opacity are adjustable; works across several displays.
 - **Sun timer**: drag the sun along the arc to set 1 to 180 minutes (in the full menu, scrolling over it works too). During a session this changes the time left.
-- **Cards**: the opened island shows one card at a time: Timer, Clock, Controls, Calendar, Clipboard, Music, Weather, System, AI agents, Ask AI and Size & shape (Dynamic Island or pill, size, width, opacity and the switches below). Scroll the wheel to move between them, or click one of the dots down the right side. Press the house button above the dots to make the current one the home card it opens to. The closed bar sums that card up, unless music or a running session has it; the clipboard summary shows a count, never the text.
+- **Cards**: the opened island shows one card at a time: Timer, My card, Clock, Controls, Calendar, Clipboard, Music, Weather, System, AI agents, Ask AI and Size & shape (Dynamic Island or pill, size, width, opacity and the switches below). Scroll the wheel to move between them, or click one of the dots down the right side. Press the pencil to build **My card** from your own blocks (Clock, Weather, Controls, Music, Today, Focus, Clipboard, System, AI agents, Files), and to choose which cards appear and in what order. Press the house button above the dots to make the current one the home card it opens to. The closed bar sums that card up, unless playing music or a running session has it (a paused song leaves the bar after about two seconds, and its controls stay in the opened island). With My card as the home card, the bar shows its weather and clock, plus the number of files on the shelf. You can also put a small animated pixel picture (a scuttling crab, cat, sun, rocket or heart) in the bar from the card editor or the dashboard; it holds still when Windows animations are off; the clipboard summary shows a count, never the text.
 - **Peek on hover** (on by default): rest the pointer on the closed bar to open it; it closes when you move away.
 - **Auto-hide** and **Black top bar** (both off by default): shrink the closed bar to a sliver until the pointer comes near, or put a black strip across the top of the screen that other windows stay below.
 - **Agent approvals**: answer Claude Code and Codex permission prompts, and Claude Code questions, from the island (see below).
 - **Screen control**: "Do it" lets a model you choose carry out a task on screen (see below).
 - **Calendar card**: today and its events beside a month grid. Takes private `.ics` links, iCloud public calendar links (`webcal://`) and files.
 - **Quick controls** (Controls card): Wi-Fi, Bluetooth, sound, microphone, keep awake, Liquid Glass, keyboard light, screenshot and volume.
-- **Full menu** with pages: Home, Timer, Music, Calendar, Clipboard, Agents and System.
+- **Full menu** with pages: Home, Timer, Music, Calendar, Clipboard, Files, Pointer, AI agents and System.
+- **Your own Home page**: press the pencil to add, remove and reorder its widgets (Music, Weather, Today, Focus, Clock, Clipboard, Controls, System, AI agents, Files). **Open the island here** makes a click on the closed bar go straight to it.
+- **Clipboard page**: copied text and pictures, sorted into text, links, images, colours and code, with search, pinning, and copying back in another form (upper or lower case, one line, or Hex, RGB and HSL for colours).
+- **Files shelf**: drop files or folders on the island, or choose them. Open them, show them in their folder, copy them, or drag them out; dragging copies or links, never moves.
+- **Pointer page** (off by default): swap Windows' mouse pointers for Sundive's, in three styles, your colour and outline, 24 to 64 px. Your own pointers come back when you turn it off or quit; if Sundive is ended abruptly, they come back when it next starts or when you sign out.
 - **Cards from the bar**: charger and low battery, fully charged, Caps Lock, Windows notifications and usage limits. Each can be switched off.
 - **AI usage**: Claude tokens used in the last 5 hours, plus limit percentages from tools that report them, on the Agents page.
 - **Liquid Glass** (off by default): the desktop behind the island is blurred, with a glass rim.
@@ -349,7 +353,9 @@ No. It stays in a file in `%APPDATA%`.
 
 History and settings stay in `%APPDATA%\Sundive\data.json`. An install from when the app was called Day Glass keeps using `%APPDATA%\DayGlassWin`, speech files and music sign-in included. Export or delete them in **Settings › Privacy & Local Data**.
 
-- Clipboard history holds the last 8 texts in memory only, skips items that password managers mark private, and can be turned off.
+- Clipboard history holds up to 30 copies (6 of them pictures) and 10 pinned ones, in memory only: all of it, pins included, is gone when Sundive quits. It skips items that password managers mark private, and can be turned off.
+- The Files shelf saves the paths of up to 24 files in `data.json`, not their contents.
+- Pointers are changed for your signed-in session only; no Windows pointer setting is written.
 - Weather is off until a city is entered; that name is sent to open-meteo.com.
 - Calendar is off until an `.ics` address or file is entered. The address is stored in `data.json`.
 - Notification cards read new Windows notifications (app, title, text) and hold them only while the card is up.

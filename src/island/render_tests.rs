@@ -69,6 +69,15 @@ fn agent(name: &str, state: AgentState, label: &str, detail: &str) -> AgentCapsu
     }
 }
 
+/// A stand-in picture: bands of colour.
+fn swatches(width: u32, height: u32) -> crate::picture::Thumb {
+    let colours = [[91u8, 138, 255, 255], [172, 216, 90, 255], [123, 123, 255, 255], [240, 240, 244, 255]];
+    let pixels = (0..height)
+        .flat_map(|y| (0..width).flat_map(move |x| colours[(((x + y) * 6 / (width + height)) % 4) as usize]))
+        .collect();
+    crate::picture::Thumb::new(width, height, pixels)
+}
+
 #[test]
 fn every_state_draws() {
     let mut renderer = Renderer::new().expect("Direct2D");
@@ -82,7 +91,7 @@ fn every_state_draws() {
         .collect();
     let art = Arc::new(png(64, 64, &art));
     renderer.set_art(1, Some(&art));
-    let song = MediaInfo { title: "Midnight City — a long title that trims".into(), artist: "M83".into(), playing: true, position_secs: 74, duration_secs: 243, art: Some(art), art_id: 1 };
+    let song = MediaInfo { title: "Midnight City — a long title that trims".into(), artist: "M83".into(), playing: true, on_bar: true, position_secs: 74, duration_secs: 243, art: Some(art), art_id: 1 };
     let session = ActiveSessionView {
         id: "s".into(), task: "Ship the native island".into(), is_break: false, planned_secs: 1500, remaining_secs: 892,
         elapsed_secs: 608, progress: 0.405, paused: false, ends_at_label: "4:10 PM".into(), distractions: 1, on_task_pct: 96,
@@ -94,7 +103,7 @@ fn every_state_draws() {
     ];
 
     type Setup = fn(&mut super::Model, &mut super::scene::View);
-    let states: [(&str, IslandPhase, Setup); 56] = [
+    let states: [(&str, IslandPhase, Setup); 70] = [
         ("semi_clock", IslandPhase::Expanded, |m, v| {
             *m = super::menu::sample();
             m.media = None;
@@ -294,6 +303,53 @@ fn every_state_draws() {
             m.media = None;
             v.card = Card::Agents;
         }),
+        ("semi_mine", IslandPhase::Expanded, |m, v| {
+            *m = super::menu::sample();
+            v.card = Card::Mine;
+        }),
+        ("semi_mine_more", IslandPhase::Expanded, |m, v| {
+            *m = super::menu::sample();
+            m.media = None;
+            m.settings.my_card = ["today", "clipboard", "focus", "system", "files"].map(String::from).to_vec();
+            v.card = Card::Mine;
+        }),
+        ("semi_mine_empty", IslandPhase::Expanded, |m, v| {
+            m.settings.my_card.clear();
+            v.card = Card::Mine;
+        }),
+        ("semi_arrange_mine", IslandPhase::Expanded, |m, v| {
+            *m = super::menu::sample();
+            v.card = Card::Mine;
+            v.arranging = Some(true);
+        }),
+        ("semi_arrange_cards", IslandPhase::Expanded, |m, v| {
+            *m = super::menu::sample();
+            m.media = None;
+            m.settings.cards = ["timer", "mine", "music", "weather", "controls", "agents"].map(String::from).to_vec();
+            v.card = Card::Mine;
+            v.arranging = Some(false);
+        }),
+        ("compact_mine", IslandPhase::Compact, |m, _| {
+            *m = super::menu::sample();
+            m.media = None;
+            m.agents.clear();
+            m.settings.home_card = "mine".into();
+        }),
+        ("compact_mine_art", IslandPhase::Compact, |m, _| {
+            *m = super::menu::sample();
+            m.media = None;
+            m.agents.clear();
+            m.shelf = Default::default();
+            m.settings.home_card = "mine".into();
+            m.settings.bar_art = "cat".into();
+        }),
+        ("compact_crab", IslandPhase::Compact, |m, _| {
+            *m = super::menu::sample();
+            m.media = None;
+            m.agents.clear();
+            m.settings.home_card = "mine".into();
+            m.settings.bar_art = "crab".into();
+        }),
         ("card_usage", IslandPhase::Compact, |_, v| {
             let w = UsageWindow { label: "5-hour".into(), percent: 82, resets_at: None };
             v.alert = alerts::usage_crossing("Claude", None, &w).map(Arc::new);
@@ -372,7 +428,49 @@ fn every_state_draws() {
         ("menu_clipboard", IslandPhase::Full, |m, v| {
             *m = super::menu::sample();
             v.page = Page::Clipboard;
-            v.copied = m.clipboard.first().cloned();
+            v.copied = m.clipboard.first().map(|item| item.id);
+        }),
+        ("menu_clipboard_more", IslandPhase::Full, |m, v| {
+            *m = super::menu::sample();
+            v.page = Page::Clipboard;
+            let mut items = m.clipboard.as_ref().clone();
+            let shot = crate::clipboard::Picture::sample(640, 360, swatches(320, 180));
+            items.insert(0, crate::clipboard::Item::new(crate::clipboard::Content::Picture(shot), m.now.timestamp()));
+            items[3].pinned = true;
+            m.clipboard = std::sync::Arc::new(items);
+            // Past the first three, to the colour and code cards.
+            v.pages.clip_scroll = 3;
+        }),
+        ("menu_files", IslandPhase::Full, |m, v| {
+            *m = super::menu::sample();
+            v.page = Page::Files;
+            let mut shelf = m.shelf.as_ref().clone();
+            shelf[0].thumb = Some(std::sync::Arc::new(swatches(110, 150)));
+            shelf[2].thumb = Some(std::sync::Arc::new(swatches(160, 100)));
+            m.shelf = std::sync::Arc::new(shelf);
+        }),
+        ("menu_files_empty", IslandPhase::Full, |m, v| {
+            *m = super::menu::sample();
+            m.shelf = Default::default();
+            v.page = Page::Files;
+        }),
+        ("menu_pointer", IslandPhase::Full, |m, v| {
+            *m = super::menu::sample();
+            m.settings.pointer_on = true;
+            v.page = Page::Pointer;
+            let config = crate::cursor::config(&m.settings);
+            use crate::cursor::Shape::{Arrow, Hand, Move, SizeWe, Text};
+            let drawn = [Arrow, Hand, Text, Move, SizeWe].map(|s| std::sync::Arc::new(crate::cursor::preview(config, s, 112)));
+            v.pages.pointers = std::sync::Arc::new(drawn.to_vec());
+        }),
+        ("menu_home_edit", IslandPhase::Full, |m, v| {
+            *m = super::menu::sample();
+            m.settings.home_widgets = ["music", "weather", "clock", "controls", "files"].map(String::from).to_vec();
+            v.pages.editing = true;
+        }),
+        ("menu_home_more", IslandPhase::Full, |m, _| {
+            *m = super::menu::sample();
+            m.settings.home_widgets = ["agents", "today", "clock", "controls", "files", "focus"].map(String::from).to_vec();
         }),
         ("menu_agents", IslandPhase::Full, |m, v| {
             *m = super::menu::sample();

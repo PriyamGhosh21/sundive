@@ -202,6 +202,15 @@ pub fn open_uri(target: &str) {
 #[cfg(not(windows))]
 pub fn open_uri(_target: &str) {}
 
+/// Opens the folder holding `path`, with it selected.
+pub fn show_in_folder(path: &str) {
+    use std::os::windows::process::CommandExt;
+    // Windows paths cannot hold a quote, so this stays one argument.
+    if !path.contains('"') {
+        let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{path}\"")).spawn();
+    }
+}
+
 /// Brings up an app by the id Windows gives it, as the notification centre would.
 #[cfg(windows)]
 pub fn open_app(app_id: &str) {

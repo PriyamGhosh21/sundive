@@ -521,11 +521,62 @@ impl AppState {
                     s.calendar_url = v.trim().chars().take(600).collect();
                 }
             }
+            "home_widgets" | "my_card" | "cards" => {
+                use crate::island::scene::{Card, Widget};
+                if let Some(list) = value.as_array() {
+                    let mut keys: Vec<String> = Vec::new();
+                    for name in list.iter().filter_map(|v| v.as_str()) {
+                        let known = if key == "cards" { Card::from_key(name).is_some() } else { Widget::from_key(name).is_some() };
+                        if known && !keys.iter().any(|k| k == name) {
+                            keys.push(name.to_string());
+                        }
+                    }
+                    match key {
+                        "cards" => s.cards = keys,
+                        "my_card" => s.my_card = keys,
+                        _ => s.home_widgets = keys,
+                    }
+                }
+            }
+            "bar_art" => {
+                if let Some(v) = value.as_str()
+                    && (v.is_empty() || crate::island::pixel::from_key(v).is_some())
+                {
+                    s.bar_art = v.to_string();
+                }
+            }
+            "open_home" => s.open_home = flag.unwrap_or(s.open_home),
+            "pointer_on" => s.pointer_on = flag.unwrap_or(s.pointer_on),
+            "pointer_style" => {
+                if let Some(v) = value.as_str()
+                    && crate::cursor::STYLES.iter().any(|(key, _)| *key == v)
+                {
+                    s.pointer_style = v.to_string();
+                }
+            }
+            "pointer_color" => s.pointer_color = number.map_or(s.pointer_color, |v| v as u32 & 0xff_ffff),
+            "pointer_outline_auto" => s.pointer_outline_auto = flag.unwrap_or(s.pointer_outline_auto),
+            // Picking a colour turns Auto off, or the choice would not show.
+            "pointer_outline" => {
+                if let Some(v) = number {
+                    (s.pointer_outline, s.pointer_outline_auto) = (v as u32 & 0xff_ffff, false);
+                }
+            }
+            "pointer_size" => {
+                s.pointer_size = number.map_or(s.pointer_size, |v| (v as u32).clamp(crate::cursor::SMALLEST, crate::cursor::LARGEST));
+            }
             _ => return,
         }
         // Sliders send many updates, so the file is written by the throttled save.
         self.dirty_save = true;
         self.save_if_needed(false);
+    }
+
+    /// Puts files on the shelf, takes one off, or empties it.
+    pub fn change_shelf(&mut self, change: impl FnOnce(&mut Vec<String>)) {
+        change(&mut self.data.settings.shelf);
+        self.dirty_save = true;
+        self.save_if_needed(true);
     }
 
     /// Remembers where the bar was dragged to; zero and the default height put it back.
@@ -565,6 +616,7 @@ impl AppState {
             media: live.media.clone(),
             system: live.system.clone(),
             clipboard: live.clipboard.clone(),
+            shelf: live.shelf.clone(),
             weather: live.weather.clone(),
             events: live.events.clone(),
             usage: live.usage.clone(),

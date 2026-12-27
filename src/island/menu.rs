@@ -2,38 +2,43 @@
 
 use chrono::{DateTime, Datelike, Days, Local, NaiveDate, TimeZone};
 
+use super::{clips, files, home, pointer};
 use super::scene::{
     AMBER, BORDER, CORAL, CREAM, CYAN, Color, Font, Hit, LABEL, LABEL2, MINT, Model, ON_AMBER, ON_CREAM, Page, Painter,
     Rect, SURFACE, SURFACE_HOVER, Shape, Toggle, Align, View, artwork, centre_of, dial_state, goal_fraction, horizon,
-    short, task_row, toggle_look,
+    task_row, toggle_look,
 };
 use crate::usage::reset_label;
 use crate::agents::AgentCapsule;
-use crate::feeds::{Event, condition};
+use crate::feeds::Event;
 use crate::media::MediaCmd;
 use crate::model::{AgentState, NoiseKind, format_duration_short, format_local_hm};
 
-const CARD: Color = Color(1.0, 1.0, 1.0, 0.055);
+pub(super) const CARD: Color = Color(1.0, 1.0, 1.0, 0.065);
 
-pub const PAGES: [(Page, &str); 7] = [
-    (Page::Home, "Home"),
-    (Page::Timer, "Timer"),
-    (Page::Music, "Music"),
-    (Page::Calendar, "Calendar"),
-    (Page::Clipboard, "Clipboard"),
-    (Page::Agents, "Agents"),
-    (Page::System, "System"),
+pub const PAGES: [(Page, &str, char); 9] = [
+    (Page::Home, "Home", '\u{E80F}'),
+    (Page::Timer, "Timer", '\u{E916}'),
+    (Page::Music, "Music", '\u{E8D6}'),
+    (Page::Calendar, "Calendar", '\u{E787}'),
+    (Page::Clipboard, "Clipboard", '\u{E77F}'),
+    (Page::Files, "Files", '\u{E8B7}'),
+    (Page::Pointer, "Pointer", '\u{E962}'),
+    (Page::Agents, "AI agents", '\u{E99A}'),
+    (Page::System, "System", '\u{E950}'),
 ];
 
 pub(super) fn full(p: &mut Painter, m: &Model, v: &View, r: Rect) {
-    header(p, v, r);
+    header(p, m, v, r);
     let area = Rect::new(r.x + 14.0, r.y + 54.0, r.w - 28.0, r.h - 68.0);
     match v.page {
-        Page::Home => home(p, m, v, area),
+        Page::Home => home::draw(p, m, v, area),
         Page::Timer => timer(p, m, v, area),
         Page::Music => music(p, m, area),
         Page::Calendar => calendar(p, m, v, area),
-        Page::Clipboard => clipboard(p, m, v, area),
+        Page::Clipboard => clips::draw(p, m, v, area),
+        Page::Files => files::draw(p, m, v, area),
+        Page::Pointer => pointer::draw(p, m, v, area),
         Page::Agents => {
             let strip = usage(p, m, area);
             agents(p, m, Rect::new(area.x, area.y + strip, area.w, area.h - strip));
@@ -42,37 +47,51 @@ pub(super) fn full(p: &mut Painter, m: &Model, v: &View, r: Rect) {
     }
 }
 
-fn header(p: &mut Painter, v: &View, r: Rect) {
-    let mut x = r.x + 14.0;
-    for (page, label) in PAGES {
-        let width = ((p.measure)(label, Font::Label) + 20.0).ceil();
-        let rect = Rect::new(x, r.y + 12.0, width, 30.0);
+/// The page's name, a row of tabs in the middle, and the panel's own buttons.
+fn header(p: &mut Painter, m: &Model, v: &View, r: Rect) {
+    const STEP: f32 = 34.0;
+    // The tabs are only glyphs, so the one under the pointer is named here.
+    let named = PAGES
+        .iter()
+        .find(|(page, _, _)| p.hovered(&Hit::Menu(*page)))
+        .or_else(|| PAGES.iter().find(|(page, _, _)| *page == v.page));
+    let title = named.map_or("", |n| n.1);
+    p.text(Rect::new(r.x + 20.0, r.y + 12.0, 150.0, 30.0), title, Font::Title, Align::Left, LABEL);
+
+    let width = PAGES.len() as f32 * STEP + 6.0;
+    let left = r.x + (r.w - width) / 2.0;
+    p.fill(Rect::new(left, r.y + 10.0, width, 34.0), 17.0, CARD);
+    let y = r.y + 27.0;
+    for (i, (page, _, glyph)) in PAGES.into_iter().enumerate() {
+        let x = left + 3.0 + STEP * (i as f32 + 0.5);
         let hit = Hit::Menu(page);
         let on = v.page == page;
         if on {
-            p.fill(rect, 15.0, CREAM);
+            p.dot(x, y, 15.0, LABEL);
         } else if p.hovered(&hit) {
-            p.fill(rect, 15.0, SURFACE_HOVER);
+            p.dot(x, y, 15.0, SURFACE_HOVER);
         }
-        p.text(rect, label, if on { Font::Strong } else { Font::Label }, Align::Center, if on { ON_CREAM } else { LABEL2 });
-        p.control(rect, 15.0, hit);
-        x += width + 3.0;
+        p.icon(x, y, glyph, Font::Icon, if on { ON_CREAM } else { LABEL2 });
+        if page == Page::Files && !m.shelf.is_empty() {
+            p.dot(x + 10.0, y - 10.0, 7.0, AMBER);
+            let count = m.shelf.len().to_string();
+            p.text(Rect::new(x + 1.0, y - 18.0, 18.0, 16.0), count, Font::Small, Align::Center, ON_AMBER);
+        }
+        p.control(Rect::new(x - STEP / 2.0 + 0.5, y - 15.0, STEP - 1.0, 30.0), 15.0, hit);
     }
-    let y = r.y + 27.0;
-    let buttons = [
-        (Hit::Collapse, '\u{E70E}', false),
-        (Hit::SetUp, '\u{E713}', false),
-        (Hit::Screenshot, '\u{E722}', false),
-        (Hit::Lock, '\u{E72E}', false),
-        (Hit::Pin, if v.pinned { '\u{E840}' } else { '\u{E718}' }, v.pinned),
-    ];
+
+    let pin = if v.pinned { '\u{E840}' } else { '\u{E718}' };
+    let mut buttons = vec![(Hit::Collapse, '\u{E70E}', false), (Hit::SetUp, '\u{E713}', false), (Hit::Pin, pin, v.pinned)];
+    if v.page == Page::Home {
+        buttons.push((Hit::EditHome, '\u{E70F}', v.pages.editing));
+    }
     for (i, (hit, glyph, on)) in buttons.into_iter().enumerate() {
-        p.icon_button(r.x + r.w - 29.0 - i as f32 * 33.0, y, 14.0, hit, glyph, on, LABEL);
+        p.icon_button(r.x + r.w - 29.0 - i as f32 * 32.0, y, 14.0, hit, glyph, on, LABEL);
     }
 }
 
-fn card(p: &mut Painter, rect: Rect, title: &str) {
-    p.fill(rect, 16.0, CARD);
+pub(super) fn card(p: &mut Painter, rect: Rect, title: &str) {
+    p.fill(rect, 18.0, CARD);
     p.text(Rect::new(rect.x + 12.0, rect.y + 8.0, rect.w - 24.0, 16.0), title, Font::Small, Align::Left, LABEL2);
 }
 
@@ -84,19 +103,6 @@ fn line_in(p: &mut Painter, rect: Rect, y: f32, text: impl Into<String>, font: F
         _ => 18.0,
     };
     p.text(Rect::new(rect.x + 8.0, y, rect.w - 16.0, height), text, font, Align::Center, color);
-}
-
-fn button_in(p: &mut Painter, rect: Rect, y: f32, width: f32, label: &str, hit: Hit) {
-    p.chip(Rect::new(centre_of(rect) - width / 2.0, y, width, 30.0), label, hit, None, LABEL);
-}
-
-fn home(p: &mut Painter, m: &Model, v: &View, area: Rect) {
-    let width = (area.w - 30.0) / 4.0;
-    let at = |i: f32| Rect::new(area.x + i * (width + 10.0), area.y, width, area.h);
-    weather(p, m, at(0.0));
-    now_card(p, m, at(1.0));
-    timer_card(p, m, v, at(2.0));
-    system_card(p, m, at(3.0));
 }
 
 fn cloud(p: &mut Painter, x: f32, y: f32, k: f32) {
@@ -154,47 +160,6 @@ pub(super) fn sky(p: &mut Painter, x: f32, y: f32, k: f32, code: u8) {
     }
 }
 
-fn weather(p: &mut Painter, m: &Model, r: Rect) {
-    card(p, r, "Weather");
-    let Some(w) = &m.weather.data else {
-        let note = if m.settings.weather_city.is_empty() {
-            "No city set"
-        } else if m.weather.failed {
-            "Couldn't reach it"
-        } else {
-            "Loading…"
-        };
-        sky(p, centre_of(r), r.y + 92.0, 2.2, 2);
-        line_in(p, r, r.y + 124.0, note, Font::Label, LABEL2);
-        if m.settings.weather_city.is_empty() || m.weather.failed {
-            button_in(p, r, r.y + 152.0, 104.0, "Set city", Hit::SetUp);
-        }
-        return;
-    };
-    p.text(Rect::new(r.x + 12.0, r.y + 26.0, 100.0, 50.0), format!("{}°", w.temp), Font::Timer, Align::Left, LABEL);
-    sky(p, r.x + r.w - 30.0, r.y + 52.0, 1.8, w.code);
-    let small = |y: f32| Rect::new(r.x + 12.0, y, r.w - 24.0, 18.0);
-    p.text(small(r.y + 78.0), condition(w.code), Font::Strong, Align::Left, LABEL);
-    p.text(small(r.y + 96.0), format!("H {}°   L {}°", w.high, w.low), Font::Small, Align::Left, LABEL2);
-    p.text(small(r.y + 112.0), w.city.clone(), Font::Small, Align::Left, LABEL2);
-    let column = (r.w - 16.0) / 4.0;
-    for (i, hour) in w.hours.iter().take(4).enumerate() {
-        let x = r.x + 8.0 + column * i as f32;
-        let cell = |y: f32| Rect::new(x - 6.0, y, column + 12.0, 16.0);
-        p.text(cell(r.y + 138.0), hour.label.clone(), Font::Small, Align::Center, LABEL2);
-        sky(p, x + column / 2.0, r.y + 166.0, 0.85, hour.code);
-        p.text(cell(r.y + 176.0), format!("{}°", hour.temp), Font::Small, Align::Center, LABEL);
-    }
-    p.line((r.x + 12.0, r.y + 198.0), (r.x + r.w - 12.0, r.y + 198.0), 1.0, BORDER);
-    for (i, day) in w.days.iter().take(4).enumerate() {
-        let y = r.y + 206.0 + i as f32 * 26.0;
-        p.text(Rect::new(r.x + 12.0, y, 36.0, 20.0), day.label.clone(), Font::Small, Align::Left, LABEL2);
-        sky(p, r.x + 62.0, y + 10.0, 0.85, day.code);
-        let range = format!("{}° / {}°", day.temp, day.low.unwrap_or(day.temp));
-        p.text(Rect::new(r.x + r.w - 88.0, y, 76.0, 20.0), range, Font::Small, Align::Right, LABEL);
-    }
-}
-
 fn local(ts: i64) -> Option<DateTime<Local>> {
     Local.timestamp_opt(ts, 0).earliest()
 }
@@ -218,76 +183,6 @@ pub(super) fn when(e: &Event, now: DateTime<Local>) -> String {
         0 => format!("in {}", format_duration_short((secs as u64 + 59) / 60 * 60)),
         1 => "Tomorrow".to_string(),
         _ => start.format("%a %-d %b").to_string(),
-    }
-}
-
-fn now_card(p: &mut Painter, m: &Model, r: Rect) {
-    card(p, r, "Today");
-    p.text(Rect::new(r.x + 12.0, r.y + 26.0, r.w - 24.0, 22.0), m.now.format("%A %-d %b").to_string(), Font::Title, Align::Left, LABEL);
-    if m.settings.calendar_url.is_empty() || (m.events.failed && m.events.events.is_empty()) {
-        let note = if m.settings.calendar_url.is_empty() { "No calendar yet" } else { "Couldn't load it" };
-        line_in(p, r, r.y + 110.0, note, Font::Label, LABEL2);
-        button_in(p, r, r.y + 138.0, 124.0, "Add calendar", Hit::SetUp);
-        return;
-    }
-    let now = m.now.timestamp();
-    let upcoming: Vec<(usize, &Event)> =
-        m.events.events.iter().enumerate().filter(|(_, e)| !e.all_day && e.end > now).take(4).collect();
-    let small = |y: f32| Rect::new(r.x + 12.0, y, r.w - 24.0, 18.0);
-    let Some(&(index, first)) = upcoming.first() else {
-        line_in(p, r, r.y + 110.0, "Nothing coming up", Font::Label, LABEL2);
-        return;
-    };
-    let current = first.start <= now;
-    p.text(small(r.y + 56.0), when(first, m.now), Font::Small, Align::Left, if current { AMBER } else { LABEL2 });
-    p.text(small(r.y + 74.0), first.title.clone(), Font::Strong, Align::Left, LABEL);
-    let range = format!("{} – {}", format_local_hm(first.start), format_local_hm(first.end));
-    p.text(small(r.y + 92.0), range, Font::Small, Align::Left, LABEL2);
-    if current && first.end > first.start {
-        let done = (now - first.start) as f32 / (first.end - first.start) as f32;
-        p.fill(Rect::new(r.x + 12.0, r.y + 116.0, r.w - 24.0, 4.0), 2.0, SURFACE_HOVER);
-        p.fill(Rect::new(r.x + 12.0, r.y + 116.0, (r.w - 24.0) * done.clamp(0.0, 1.0), 4.0), 2.0, MINT);
-    }
-    if first.join.is_some() {
-        let rect = Rect::new(r.x + 12.0, r.y + 128.0, r.w - 24.0, 28.0);
-        p.chip(rect, "Join", Hit::Join(index), Some((MINT, ON_CREAM)), LABEL);
-    }
-    for (row, (_, e)) in upcoming.iter().skip(1).enumerate() {
-        let y = r.y + 170.0 + row as f32 * 46.0;
-        p.line((r.x + 12.0, y), (r.x + r.w - 12.0, y), 1.0, BORDER);
-        let time = match when(e, m.now) {
-            w if w.starts_with("in ") || w.starts_with("Now") => format_local_hm(e.start),
-            day => format!("{day} · {}", format_local_hm(e.start)),
-        };
-        p.text(small(y + 6.0), time, Font::Small, Align::Left, LABEL2);
-        p.text(small(y + 23.0), e.title.clone(), Font::Label, Align::Left, LABEL);
-    }
-}
-
-fn timer_card(p: &mut Painter, m: &Model, v: &View, r: Rect) {
-    card(p, r, "Timer");
-    let (time, fraction, _) = dial_state(m, v);
-    let cx = centre_of(r);
-    p.arc(cx, r.y + 90.0, 56.0, 0.0, 360.0, 5.0, SURFACE_HOVER);
-    p.arc(cx, r.y + 90.0, 56.0, -90.0, 360.0 * fraction, 5.0, AMBER);
-    line_in(p, r, r.y + 77.0, time, Font::Metric, LABEL);
-    let task = m.session.as_ref().map_or_else(|| m.settings.last_task.clone(), |s| s.task.clone());
-    line_in(p, r, r.y + 156.0, task, Font::Small, LABEL2);
-    let planned = m.session.as_ref().map_or(v.selected_minutes, |s| s.planned_secs / 60);
-    for (i, minutes) in [25u32, 50, 90].into_iter().enumerate() {
-        let rect = Rect::new(cx - 68.0 + i as f32 * 47.0, r.y + 182.0, 42.0, 26.0);
-        p.choice(rect, &minutes.to_string(), Hit::Preset(minutes), planned == minutes);
-    }
-    let cta = Rect::new(r.x + 12.0, r.y + 224.0, r.w - 24.0, 34.0);
-    match &m.session {
-        Some(s) => {
-            p.chip(cta, if s.paused { "Resume" } else { "Pause" }, Hit::Cta, Some((AMBER, ON_AMBER)), LABEL);
-            button_in(p, r, r.y + 270.0, r.w - 24.0, "Finish", Hit::Finish);
-        }
-        None => {
-            p.chip(cta, "Start focus", Hit::Cta, Some((CREAM, ON_CREAM)), LABEL);
-            button_in(p, r, r.y + 270.0, r.w - 24.0, "Break 5 min", Hit::Break);
-        }
     }
 }
 
@@ -325,32 +220,6 @@ fn sparkline(p: &mut Painter, r: Rect, history: &[u8]) {
 }
 
 const MEMORY: Color = Color::hex(0xb48cff);
-
-fn system_card(p: &mut Painter, m: &Model, r: Rect) {
-    card(p, r, "System");
-    let s = &m.system;
-    let column = r.w / 4.0;
-    for (i, (value, color, label)) in [(s.cpu, AMBER, "CPU"), (percent(s.mem_used, s.mem_total), MEMORY, "Memory")].into_iter().enumerate() {
-        let x = r.x + column * (1.0 + 2.0 * i as f32);
-        ring(p, x, r.y + 62.0, 28.0, value, color);
-        p.text(Rect::new(x - 40.0, r.y + 96.0, 80.0, 16.0), label, Font::Small, Align::Center, LABEL2);
-    }
-    line_in(p, r, r.y + 116.0, format!("{:.1} of {:.0} GB", gigabytes(s.mem_used), gigabytes(s.mem_total)), Font::Small, LABEL2);
-    sparkline(p, Rect::new(r.x + 14.0, r.y + 142.0, r.w - 28.0, 44.0), &s.cpu_history);
-    let mut y = r.y + 196.0;
-    let mut row = |p: &mut Painter, name: &str, value: String| {
-        p.text(Rect::new(r.x + 12.0, y, 60.0, 18.0), name, Font::Small, Align::Left, LABEL2);
-        p.text(Rect::new(r.x + 50.0, y, r.w - 62.0, 18.0), value, Font::Small, Align::Right, LABEL);
-        y += 20.0;
-    };
-    row(p, "Disk", format!("{:.0} GB free", gigabytes(s.disk_free)));
-    if let Some((charge, plugged)) = s.battery {
-        row(p, "Battery", format!("{charge}%{}", if plugged { " · plugged in" } else { "" }));
-    }
-    row(p, "Down", rate(s.net_down));
-    row(p, "Up", rate(s.net_up));
-    button_in(p, r, r.y + 280.0, r.w - 24.0, "More", Hit::Menu(Page::System));
-}
 
 const SOUNDS: [(NoiseKind, &str); 4] =
     [(NoiseKind::Off, "Off"), (NoiseKind::Brown, "Brown"), (NoiseKind::Pink, "Pink"), (NoiseKind::Rain, "Rain")];
@@ -551,42 +420,6 @@ fn calendar(p: &mut Painter, m: &Model, v: &View, area: Rect) {
     if events.len() > ROWS {
         let more = format!("and {} more", events.len() - ROWS);
         p.text(Rect::new(left + 16.0, area.y + area.h - 8.0 - 16.0, 140.0, 16.0), more, Font::Small, Align::Left, LABEL2);
-    }
-}
-
-fn clipboard(p: &mut Painter, m: &Model, v: &View, area: Rect) {
-    let on = m.settings.clipboard_history;
-    p.text(
-        Rect::new(area.x + 6.0, area.y, 420.0, 28.0),
-        "Text you copy stays in memory only, and is gone when you quit",
-        Font::Small,
-        Align::Left,
-        LABEL2,
-    );
-    let right = area.x + area.w;
-    p.choice(Rect::new(right - 100.0, area.y, 100.0, 28.0), if on { "History on" } else { "History off" }, Hit::ClipHistory, on);
-    if !m.clipboard.is_empty() {
-        p.chip(Rect::new(right - 166.0, area.y, 60.0, 28.0), "Clear", Hit::ClearClips, None, LABEL);
-    }
-    if m.clipboard.is_empty() {
-        p.icon(centre_of(area), area.y + 120.0, '\u{E77F}', Font::IconLarge, LABEL2);
-        let note = if on { "Copy some text and it shows up here" } else { "Clipboard history is off" };
-        line_in(p, area, area.y + 146.0, note, Font::Label, LABEL2);
-        return;
-    }
-    for (i, text) in m.clipboard.iter().take(crate::clipboard::KEPT).enumerate() {
-        let row = Rect::new(area.x, area.y + 36.0 + i as f32 * 35.5, area.w, 32.0);
-        let hit = Hit::Clip(i);
-        p.fill(row, 10.0, if p.hovered(&hit) { SURFACE_HOVER } else { CARD });
-        // One line: runs of spaces and line breaks become a single space.
-        let preview: String = text.chars().take(400).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
-        p.text(Rect::new(row.x + 14.0, row.y, row.w - 100.0, row.h), short(&preview, 110), Font::Label, Align::Left, LABEL);
-        if v.copied.as_ref() == Some(text) {
-            p.text(Rect::new(row.x + row.w - 80.0, row.y, 66.0, row.h), "Copied", Font::Strong, Align::Right, MINT);
-        } else {
-            p.icon(row.x + row.w - 22.0, row.y + row.h / 2.0, '\u{E8C8}', Font::Icon, LABEL2);
-        }
-        p.control(row, 10.0, hit);
     }
 }
 
@@ -791,7 +624,7 @@ pub fn sample() -> Model {
         all_day: false,
         join: join.then(|| "https://meet.google.com/abc".to_string()),
     };
-    m.media = Some(MediaInfo { title: "Midnight City".into(), artist: "M83".into(), playing: true, position_secs: 74, duration_secs: 243, art: None, art_id: 0 });
+    m.media = Some(MediaInfo { title: "Midnight City".into(), artist: "M83".into(), playing: true, on_bar: true, position_secs: 74, duration_secs: 243, art: None, art_id: 0 });
     m.settings.weather_city = "Kolkata".into();
     m.settings.calendar_url = "calendar.ics".into();
     let hour = |label: &str, temp, code| Forecast { label: label.into(), temp, low: None, code };
@@ -814,10 +647,28 @@ pub fn sample() -> Model {
         mem_used: 9 << 30, mem_total: 16 << 30, disk_free: 212 << 30, disk_total: 512 << 30,
         battery: Some((81, true)), net_down: 1_400_000, net_up: 52_000, uptime_secs: 93_600,
     });
+    let copy = |text: &str, ago: i64| crate::clipboard::Item::text(text, now - ago);
     m.clipboard = Arc::new(vec![
-        "cargo build --release".into(),
-        "https://open-meteo.com/en/docs".into(),
-        "The quick brown fox\n    jumps over the lazy dog".into(),
+        copy("cargo build --release", 40),
+        copy("https://open-meteo.com/en/docs", 250),
+        copy("The quick brown fox\n    jumps over the lazy dog", 900),
+        copy("#FF8A5B", 4000),
+        copy("fn main() {\n    println!(\"Sundive\");\n}", 9000),
+    ]);
+    let entry = |name: &str, folder: bool, size: u64| crate::shelf::Entry {
+        path: format!(r"C:\Users\me\{name}"),
+        name: name.into(),
+        folder,
+        missing: false,
+        size,
+        thumb: None,
+    };
+    m.shelf = Arc::new(vec![
+        entry("Launch plan.pdf", false, 2_516_582),
+        entry("Screenshots", true, 0),
+        entry("logo-final.png", false, 184_320),
+        entry("notes.txt", false, 912),
+        entry("demo.mp4", false, 14_680_064),
     ]);
     m.agents = vec![
         AgentCapsule { id: "claude/a".into(), name: "Claude".into(), project: "Windows Dynamic island".into(), state: AgentState::Waiting, building: false, label: "Needs you".into(), detail: "Waiting for your input".into(), since: now - 40 },

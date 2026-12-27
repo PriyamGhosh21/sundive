@@ -7,11 +7,11 @@ use std::ffi::c_void;
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D1_GRADIENT_STOP, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
-    D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT,
+    D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL,
-    D2D1_BITMAP_BRUSH_PROPERTIES, D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
+    D2D1_BITMAP_BRUSH_PROPERTIES, D2D1_BITMAP_PROPERTIES, D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE,
     D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1Factory,
@@ -39,6 +39,7 @@ use windows::core::{Interface, Result, w};
 use windows_numerics::{Matrix3x2, Vector2};
 
 use super::scene::{Align, Color, Font, Rect, Scene, Shape};
+use crate::picture::Thumb;
 
 struct Canvas {
     dc: HDC,
@@ -71,6 +72,8 @@ pub struct Renderer {
     widths: RefCell<HashMap<(Font, String), f32>>,
     wic: Option<IWICImagingFactory>,
     art: Option<(u64, ID2D1Bitmap)>,
+    /// Small pictures already uploaded, by their id.
+    pictures: RefCell<HashMap<u64, ID2D1Bitmap>>,
     canvas: Option<Canvas>,
 }
 
@@ -160,7 +163,7 @@ impl Renderer {
                 fonts.insert(font, format);
             }
             let wic = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok();
-            Ok(Self { d2d, target, brush, round, dwrite, fonts, widths: RefCell::default(), wic, art: None, canvas: None })
+            Ok(Self { d2d, target, brush, round, dwrite, fonts, widths: RefCell::default(), wic, art: None, pictures: RefCell::default(), canvas: None })
         }
     }
 
@@ -262,10 +265,61 @@ impl Renderer {
                 // The device was lost: rebuild so the next frame succeeds.
                 (self.target, self.brush) = create_target(&self.d2d)?;
                 self.art = None;
+                self.pictures.borrow_mut().clear();
                 return Err(e);
             }
         }
         Ok(dc)
+    }
+
+    fn upload(&self, thumb: &Thumb) -> Result<ID2D1Bitmap> {
+        if let Some(bitmap) = self.pictures.borrow().get(&thumb.id) {
+            return Ok(bitmap.clone());
+        }
+        let properties = D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            dpiX: 96.0,
+            dpiY: 96.0,
+        };
+        let size = D2D_SIZE_U { width: thumb.width, height: thumb.height };
+        let bitmap = unsafe {
+            self.target.CreateBitmap(size, Some(thumb.pixels.as_ptr().cast()), thumb.width * 4, &properties)?
+        };
+        let mut pictures = self.pictures.borrow_mut();
+        // Old ones are cheap to upload again.
+        if pictures.len() >= 96 {
+            pictures.clear();
+        }
+        pictures.insert(thumb.id, bitmap.clone());
+        Ok(bitmap)
+    }
+
+    /// Paints a bitmap into a rounded rectangle, scaled to fill it or to fit inside it.
+    unsafe fn paint(&self, bitmap: &ID2D1Bitmap, mut r: Rect, radius: f32, cover: bool) -> Result<()> {
+        unsafe {
+            let size = bitmap.GetSize();
+            if size.width <= 0.0 || size.height <= 0.0 {
+                return Ok(());
+            }
+            let (wide, tall) = (r.w / size.width, r.h / size.height);
+            let k = if cover { wide.max(tall) } else { wide.min(tall) };
+            if !cover {
+                let (w, h) = (size.width * k, size.height * k);
+                r = Rect::new(r.x + (r.w - w) / 2.0, r.y + (r.h - h) / 2.0, w, h);
+            }
+            let fill = self.target.CreateBitmapBrush(bitmap, Some(&D2D1_BITMAP_BRUSH_PROPERTIES::default()), None)?;
+            let place = Matrix3x2 {
+                M11: k,
+                M12: 0.0,
+                M21: 0.0,
+                M22: k,
+                M31: r.x - (size.width * k - r.w) / 2.0,
+                M32: r.y - (size.height * k - r.h) / 2.0,
+            };
+            fill.cast::<windows::Win32::Graphics::Direct2D::ID2D1Brush>()?.SetTransform(&place);
+            self.target.FillRoundedRectangle(&rounded(r, radius), &fill);
+            Ok(())
+        }
     }
 
     unsafe fn gradient(&self, from: (f32, f32), to: (f32, f32), stops: [(f32, Color); 3]) -> Result<ID2D1LinearGradientBrush> {
@@ -379,23 +433,10 @@ impl Renderer {
                 }
                 Shape::Art { rect: r, radius } => {
                     let Some((_, bitmap)) = &self.art else { return Ok(()) };
-                    let size = bitmap.GetSize();
-                    if size.width <= 0.0 || size.height <= 0.0 {
-                        return Ok(());
-                    }
-                    // Cover the square without stretching.
-                    let k = (r.w / size.width).max(r.h / size.height);
-                    let fill = t.CreateBitmapBrush(bitmap, Some(&D2D1_BITMAP_BRUSH_PROPERTIES::default()), None)?;
-                    let place = Matrix3x2 {
-                        M11: k,
-                        M12: 0.0,
-                        M21: 0.0,
-                        M22: k,
-                        M31: r.x - (size.width * k - r.w) / 2.0,
-                        M32: r.y - (size.height * k - r.h) / 2.0,
-                    };
-                    fill.cast::<windows::Win32::Graphics::Direct2D::ID2D1Brush>()?.SetTransform(&place);
-                    t.FillRoundedRectangle(&rounded(*r, *radius), &fill);
+                    self.paint(bitmap, *r, *radius, true)?;
+                }
+                Shape::Picture { thumb, rect: r, radius, cover } => {
+                    self.paint(&self.upload(thumb)?, *r, *radius, *cover)?;
                 }
                 Shape::Clip(r) => {
                     t.SetTransform(shift);

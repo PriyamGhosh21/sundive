@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession as Session,
@@ -19,6 +19,9 @@ pub struct MediaInfo {
     pub title: String,
     pub artist: String,
     pub playing: bool,
+    /// Playing, or stopped so recently that the closed bar has not given it up: players drop out
+    /// of playing for a moment between tracks.
+    pub on_bar: bool,
     /// Where the track is, and how long it is; both 0 when the player does not say.
     pub position_secs: u32,
     pub duration_secs: u32,
@@ -49,6 +52,7 @@ pub fn spawn(on_change: impl Fn(Option<MediaInfo>) + Send + 'static) -> Sender<M
             let mut last: Option<MediaInfo> = None;
             // A new track often reports its artwork a moment after its title.
             let mut art_tries = 0u8;
+            let mut heard: Option<Instant> = None;
             loop {
                 match rx.recv_timeout(Duration::from_millis(900)) {
                     Ok(cmd) => {
@@ -64,10 +68,16 @@ pub fn spawn(on_change: impl Fn(Option<MediaInfo>) + Send + 'static) -> Sender<M
                     Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
-                let now = manager
+                let mut now = manager
                     .GetCurrentSession()
                     .ok()
                     .and_then(|s| read(&s, last.as_ref(), &mut art_tries));
+                if let Some(info) = &mut now {
+                    if info.playing {
+                        heard = Some(Instant::now());
+                    }
+                    info.on_bar = info.playing || heard.is_some_and(|at| at.elapsed() < LINGER);
+                }
                 if now != last {
                     on_change(now.clone());
                     last = now;
@@ -77,6 +87,9 @@ pub fn spawn(on_change: impl Fn(Option<MediaInfo>) + Send + 'static) -> Sender<M
         .ok();
     tx
 }
+
+/// How long the closed bar keeps a song after it stops.
+const LINGER: Duration = Duration::from_secs(2);
 
 fn read(session: &Session, last: Option<&MediaInfo>, art_tries: &mut u8) -> Option<MediaInfo> {
     let props = session.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
@@ -100,7 +113,7 @@ fn read(session: &Session, last: Option<&MediaInfo>, art_tries: &mut u8) -> Opti
     };
     let art_id = art.as_deref().map_or(0, |bytes| hash(bytes));
     let (position_secs, duration_secs) = timeline(session, playing).unwrap_or_default();
-    Some(MediaInfo { title, artist, playing, position_secs, duration_secs, art, art_id })
+    Some(MediaInfo { title, artist, playing, on_bar: playing, position_secs, duration_secs, art, art_id })
 }
 
 fn timeline(session: &Session, playing: bool) -> Option<(u32, u32)> {

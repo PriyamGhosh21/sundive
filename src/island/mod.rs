@@ -3,7 +3,13 @@
 
 mod ask;
 mod cards;
+mod clips;
+mod files;
+mod home;
 mod menu;
+mod mine;
+pub mod pixel;
+mod pointer;
 mod render;
 pub mod scene;
 mod win;
@@ -19,7 +25,8 @@ pub use self::scene::Model;
 pub use self::win::WinEvent as IslandEvent;
 use self::render::Renderer;
 use self::scene::{
-    ARRIVE, BAR_H, Card, Hit, Look, Page, Scene, Strip, Toggle, View, body_size, build, dial_fraction, dial_minutes,
+    ARRIVE, BAR_H, Card, Hit, Look, Page, PageState, Scene, Strip, Toggle, View, Widget, art_moving, body_size, build,
+    dial_fraction, dial_minutes,
 };
 use self::win::{Monitor, WinEvent};
 use crate::UiMessage;
@@ -28,7 +35,10 @@ use crate::assistant::Mic;
 use crate::approvals::{Answer, Kind, Pending};
 use crate::assistant::Talk;
 use crate::usage::Usage;
-use crate::clipboard::{self, History};
+use crate::clipboard::{self, Content, History};
+use crate::cursor::{self, Shape as Pointing};
+use crate::picture::Thumb;
+use crate::shelf::Shelf;
 use crate::feeds::{CalendarState, WeatherState};
 use crate::media::MediaInfo;
 use crate::system::{SystemCmd, SystemInfo};
@@ -64,6 +74,7 @@ pub struct Live {
     pub media: Option<MediaInfo>,
     pub system: Arc<SystemInfo>,
     pub clipboard: History,
+    pub shelf: Shelf,
     pub weather: Arc<WeatherState>,
     pub events: Arc<CalendarState>,
     pub usage: Arc<Usage>,
@@ -78,6 +89,9 @@ enum Drag {
     NoiseVolume,
     SystemVolume,
     Look(Look),
+    PointerSize,
+    /// A press on a shelf file: travel drags it out, a click opens it.
+    File { index: usize, cursor: (i32, i32) },
     /// Moving the bar; a press that does not travel is a click.
     Move { cursor: (i32, i32), from: (i32, i32), moved: bool, click: Option<Hit> },
 }
@@ -163,7 +177,17 @@ pub struct Island {
     pinned: bool,
     /// Minutes under the pointer while the sun is dragged.
     dial: Option<u32>,
-    copied: Option<Arc<str>>,
+    copied: Option<u64>,
+    /// What the Home, Clipboard and Files pages keep.
+    pages: PageState,
+    /// What the Pointer page's previews were drawn from.
+    previewed: Option<cursor::Config>,
+    /// The clipboard search box has the keyboard.
+    finding: bool,
+    /// A shelf file is being dragged to another program.
+    dragging_out: bool,
+    /// The middle view is being customised, on the tab for My card or for the cards.
+    arranging: Option<bool>,
     /// Where the bar is while it is being moved, before that is saved.
     moving: Option<(i32, i32)>,
     /// The card being shown and when it goes, and one that a smaller card is covering.
@@ -227,6 +251,11 @@ impl Island {
             pinned: false,
             dial: None,
             copied: None,
+            pages: PageState::default(),
+            previewed: None,
+            finding: false,
+            dragging_out: false,
+            arranging: None,
             moving: None,
             alert: None,
             held: None,
@@ -400,6 +429,13 @@ impl Island {
         if !matches!(model.phase, IslandPhase::Expanded | IslandPhase::Full) {
             (self.month, self.day, self.copied) = (None, None, None);
         }
+        if model.phase != IslandPhase::Expanded {
+            self.arranging = None;
+        }
+        if model.phase != IslandPhase::Full {
+            let pointers = std::mem::take(&mut self.pages.pointers);
+            self.pages = PageState { pointers, ..PageState::default() };
+        }
         if !matches!(self.drag, Some(Drag::Move { .. })) {
             self.moving = None;
         }
@@ -484,7 +520,7 @@ impl Island {
         View {
             phase,
             strip: self.strip,
-            editing: self.editing.clone().filter(|_| active && !self.prompting && !self.searching),
+            editing: self.editing.clone().filter(|_| active && !self.prompting && !self.searching && !self.finding),
             query: self.editing.as_ref().filter(|_| active && self.searching).map(|(text, _)| text.clone()),
             draft: match &self.editing {
                 Some((text, _)) if self.prompting => text.clone(),
@@ -520,16 +556,46 @@ impl Island {
             chosen: self.chosen.clone(),
             more: self.asks.len().saturating_sub(1),
             refused: self.refused,
+            pages: self.page_state(active),
+            arranging: self.arranging,
         }
+    }
+
+    fn page_state(&self, active: bool) -> PageState {
+        let mut pages = self.pages.clone();
+        pages.searching = active && self.finding;
+        if self.finding
+            && let Some((text, _)) = &self.editing
+        {
+            pages.search.clone_from(text);
+        }
+        pages
+    }
+
+    /// Draws the Pointer page's previews again when the pointer chosen has changed.
+    fn draw_previews(&mut self, model: &Model) {
+        if self.page != Page::Pointer || model.phase != IslandPhase::Full {
+            return;
+        }
+        // The size only changes how large they are shown.
+        let config = cursor::Config { size: 0, ..cursor::config(&model.settings) };
+        if self.previewed == Some(config) && !self.pages.pointers.is_empty() {
+            return;
+        }
+        let shapes = [Pointing::Arrow, Pointing::Hand, Pointing::Text, Pointing::Move, Pointing::SizeWe];
+        let drawn: Vec<Arc<Thumb>> = shapes.into_iter().map(|s| Arc::new(cursor::preview(config, s, 112))).collect();
+        self.pages.pointers = Arc::new(drawn);
+        self.previewed = Some(config);
     }
 
     /// Draws every window at its current animation step and schedules the next one.
     fn render(&mut self) {
         let Some(model) = self.model.clone() else { return };
         self.place_bars(&model);
+        self.draw_previews(&model);
         let fullscreen_monitor =
             (model.settings.auto_hide_fullscreen && model.fullscreen).then(win::foreground_monitor);
-        let (mut resizing, mut animating) = (false, false);
+        let (mut resizing, mut animating, mut pixels) = (false, false, false);
         if self.slide != 0.0 {
             self.slide = if model.reduce_motion || self.slide.abs() < 1.0 { 0.0 } else { self.slide * 0.65 };
             resizing = self.slide != 0.0;
@@ -588,6 +654,7 @@ impl Island {
                     || (view.phase == IslandPhase::Expanded
                         && view.card == Card::Timer
                         && model.session.as_ref().is_some_and(|s| !s.paused)));
+            pixels |= art_moving(&model, &view, w.size.1);
             let renderer = &self.renderer;
             w.scene = build(&model, &view, w.size, &|text, font| renderer.text_width(text, font));
             let (left, top, right, bottom) = w.monitor.rect;
@@ -631,6 +698,8 @@ impl Island {
             Some(Instant::now() + FRAME)
         } else if ambient {
             Some(Instant::now() + AMBIENT_FRAME)
+        } else if pixels {
+            Some(Instant::now() + pixel::BEAT)
         } else if self.display == "follow" {
             Some(Instant::now() + Duration::from_millis(400))
         } else {
@@ -683,7 +752,7 @@ impl Island {
             self.peek_at = None;
             if self.drag.is_none() && self.phase() == IslandPhase::Compact {
                 self.peek_ready = false;
-                out.push(UiMessage::SetPhase { phase: IslandPhase::Expanded });
+                out.push(self.opening());
             }
         }
         if self.tuck_at.is_some_and(|at| now >= at) {
@@ -754,6 +823,21 @@ impl Island {
         vec![UiMessage::SetPhase { phase: IslandPhase::Expanded }]
     }
 
+    /// What a click or a resting pointer on the closed bar opens: the card, or the Home page.
+    fn opening(&mut self) -> UiMessage {
+        let home = self.model.as_ref().is_some_and(|m| m.settings.open_home);
+        if home {
+            self.page = Page::Home;
+        }
+        UiMessage::SetPhase { phase: if home { IslandPhase::Full } else { IslandPhase::Expanded } }
+    }
+
+    /// Shows a page of the full menu the next time, or now if it is open.
+    pub fn show_page(&mut self, page: Page) {
+        self.page = page;
+        self.render();
+    }
+
     fn release_keyboard(&mut self) {
         self.keyboard = None;
         if let Some(previous) = self.previous_foreground.take() {
@@ -794,6 +878,16 @@ impl Island {
         }
     }
 
+    /// Takes the keyboard for the clipboard search box.
+    fn begin_find(&mut self) {
+        self.editing = Some((std::mem::take(&mut self.pages.search), false));
+        self.finding = true;
+        if let Some(w) = self.windows.iter().find(|w| w.hwnd.0 as isize == self.active) {
+            self.previous_foreground.get_or_insert_with(win::foreground);
+            win::set_keyboard(w.hwnd, true);
+        }
+    }
+
     /// What was typed, as a task for the AI to carry out on screen.
     fn submit_task(&mut self) -> Option<UiMessage> {
         match self.submit_prompt() {
@@ -823,6 +917,11 @@ impl Island {
                 }
                 win::restore_foreground(previous);
             }
+        }
+        // The clipboard stays filtered by what was typed, unless it was dismissed.
+        if std::mem::take(&mut self.finding) {
+            self.pages.search = if save { task } else { String::new() };
+            return None;
         }
         // A search is only sent by pressing Enter.
         if std::mem::take(&mut self.searching) {
@@ -885,6 +984,9 @@ impl Island {
                     && !self.pinned
                     && self.strip == Strip::None
                     && self.editing.is_none()
+                    && !self.pages.editing
+                    && self.arranging.is_none()
+                    && !self.dragging_out
                 {
                     let wait = match self.phase() {
                         IslandPhase::Full => COLLAPSE_MENU_AFTER,
@@ -910,7 +1012,7 @@ impl Island {
                 let (lx, ly) = (w.origin_x + x as f32 / w.scale, y as f32 / w.scale);
                 if let Some(hit) = w.scene.hit(lx, ly).map(|(_, h)| h.clone()) {
                     self.windows[index].pressed = Some(hit.clone());
-                    if !matches!(hit, Hit::Task | Hit::AiInput | Hit::AiSend | Hit::MusicSearch) {
+                    if !matches!(hit, Hit::Task | Hit::AiInput | Hit::AiSend | Hit::MusicSearch | Hit::ClipSearch) {
                         out.extend(self.end_edit(true));
                     }
                     match hit {
@@ -918,6 +1020,8 @@ impl Island {
                         Hit::Volume => self.drag = Some(Drag::NoiseVolume),
                         Hit::SystemVolume => self.drag = Some(Drag::SystemVolume),
                         Hit::Look(look) => self.drag = Some(Drag::Look(look)),
+                        Hit::PointerSize => self.drag = Some(Drag::PointerSize),
+                        Hit::File(index) => self.drag = Some(Drag::File { index, cursor: win::cursor_pos() }),
                         // The bar and blank panel can be dragged to another place.
                         Hit::Expand | Hit::Surface => {
                             let from = self.model.as_ref().map_or((0, 0), saved_position);
@@ -926,7 +1030,7 @@ impl Island {
                         }
                         other => out.extend(self.activate(other)),
                     }
-                    if !matches!(self.drag, Some(Drag::Move { .. }) | None) {
+                    if !matches!(self.drag, Some(Drag::Move { .. } | Drag::File { .. }) | None) {
                         out.extend(self.dragged(index, lx));
                     }
                     self.render();
@@ -951,6 +1055,12 @@ impl Island {
                         }
                     }
                     Some(Drag::Move { click: Some(hit), .. }) => out.extend(self.activate(hit)),
+                    Some(Drag::PointerSize) => {
+                        if let Some(size) = self.pages.pointer_size.take() {
+                            out.push(UiMessage::UpdateSetting { key: "pointer_size".into(), value: size.into() });
+                        }
+                    }
+                    Some(Drag::File { index, .. }) => out.extend(self.activate(Hit::File(index))),
                     _ => {}
                 }
                 self.render();
@@ -964,7 +1074,15 @@ impl Island {
                     Some(Hit::Volume) => out.extend(self.nudge_noise(direction)),
                     Some(Hit::SystemVolume) => out.extend(self.nudge_volume(direction)),
                     _ if middle => out.extend(self.turn(delta)),
-                    _ => {}
+                    _ => {
+                        if let Some(steps) = self.notches(delta) {
+                            match self.page {
+                                Page::Clipboard => self.scroll_clips(steps),
+                                Page::Files => self.scroll_files(steps),
+                                _ => {}
+                            }
+                        }
+                    }
                 }
                 self.render();
             }
@@ -990,12 +1108,39 @@ impl Island {
                 self.render();
             }
             WinEvent::Displays => self.displays_changed(),
+            WinEvent::Dropped(paths) => {
+                if !paths.is_empty() {
+                    self.active = hwnd;
+                    self.page = Page::Files;
+                    self.pages.file_scroll = 0;
+                    out.push(UiMessage::AddFiles { paths });
+                    out.push(UiMessage::SetPhase { phase: IslandPhase::Full });
+                }
+            }
+            WinEvent::DragEnded => {
+                self.dragging_out = false;
+                self.windows[index].hover = None;
+                // Moving back over the island cancels this.
+                if !self.pinned && self.phase() == IslandPhase::Full {
+                    self.collapse_at = Some(Instant::now() + COLLAPSE_MENU_AFTER);
+                }
+                self.render();
+            }
         }
         out
     }
 
     /// Wheel travel towards the next card; rolling down goes forward.
     fn turn(&mut self, delta: i32) -> Option<UiMessage> {
+        if self.arranging.is_some() {
+            return None;
+        }
+        let steps = self.notches(delta)?;
+        self.show_card(self.model.as_ref()?.step_card(self.card, steps), steps as f32)
+    }
+
+    /// One step, forward or back, once the wheel has travelled far enough.
+    fn notches(&mut self, delta: i32) -> Option<i32> {
         if delta.signum() != self.wheel.signum() {
             self.wheel = 0;
         }
@@ -1005,11 +1150,26 @@ impl Island {
         }
         let steps = -self.wheel.signum();
         (self.wheel, self.wheel_at) = (0, Instant::now());
-        self.show_card(self.card.step(steps), steps as f32)
+        Some(steps)
+    }
+
+    fn scroll_clips(&mut self, steps: i32) {
+        let Some(model) = &self.model else { return };
+        let search = self.page_state(true).search;
+        let most = clips::matching(&model.clipboard, self.pages.filter, &search).len().saturating_sub(clips::SHOWN);
+        self.pages.clip_scroll = (self.pages.clip_scroll.min(most) as i32 + steps).clamp(0, most as i32) as usize;
+    }
+
+    fn scroll_files(&mut self, steps: i32) {
+        let Some(model) = &self.model else { return };
+        let most = files::places(model).saturating_sub(files::SHOWN);
+        self.pages.file_scroll = (self.pages.file_scroll.min(most) as i32 + steps).clamp(0, most as i32) as usize;
+        self.pages.file_copied = None;
     }
 
     /// `from` is 1 when the card comes up from below and -1 from above.
     fn show_card(&mut self, card: Card, from: f32) -> Option<UiMessage> {
+        self.arranging = None;
         if card == self.card {
             return None;
         }
@@ -1026,6 +1186,19 @@ impl Island {
 
     /// The pointer moved with the button held.
     fn dragged(&mut self, index: usize, x: f32) -> Option<UiMessage> {
+        if let Some(Drag::File { index: file, cursor }) = self.drag {
+            let now = win::cursor_pos();
+            if (now.0 - cursor.0).abs() + (now.1 - cursor.1).abs() >= DRAG_SLOP {
+                self.drag = None;
+                let entry = self.model.as_ref().and_then(|m| m.shelf.get(file)).filter(|e| !e.missing);
+                if let Some(entry) = entry {
+                    self.dragging_out = true;
+                    self.collapse_at = None;
+                    win::start_drag(self.windows[index].hwnd, entry.path.clone());
+                }
+            }
+            return None;
+        }
         let w = &self.windows[index];
         let along = |hit: Hit| {
             let track = w.scene.hits.iter().find(|(_, h)| *h == hit)?.0;
@@ -1082,7 +1255,16 @@ impl Island {
                 self.render();
                 None
             }
-            None => None,
+            Some(Drag::PointerSize) => {
+                let level = along(Hit::PointerSize)?;
+                let size = cursor::SMALLEST + (level * (cursor::LARGEST - cursor::SMALLEST) as f32).round() as u32;
+                if self.pages.pointer_size != Some(size) {
+                    self.pages.pointer_size = Some(size);
+                    self.render();
+                }
+                None
+            }
+            Some(Drag::File { .. }) | None => None,
         }
     }
 
@@ -1149,8 +1331,14 @@ impl Island {
         let break_now = || focus(5, Some("Short break".to_string()), true);
         let system = |cmd| Some(UiMessage::System { cmd });
         let settings = || Some(UiMessage::OpenDashboard { tab: Some("settings".into()) });
+        let set = |key: &str, value: serde_json::Value| Some(UiMessage::UpdateSetting { key: key.into(), value });
+        let owner = || self.windows.iter().find(|w| w.hwnd.0 as isize == self.active).map(|w| w.hwnd);
+        let widgets = |list: Vec<Widget>| set("home_widgets", list.iter().map(|w| w.key()).collect::<Vec<_>>().into());
+        let file = |i: usize| model.shelf.get(i);
+        let cards_setting = |list: Vec<Card>| set("cards", list.iter().map(|c| c.key()).collect::<Vec<_>>().into());
+        let blocks = |list: Vec<Widget>| set("my_card", list.iter().map(|w| w.key()).collect::<Vec<_>>().into());
         match hit {
-            Hit::Surface | Hit::Volume | Hit::SystemVolume | Hit::Dial | Hit::Look(_) => None,
+            Hit::Surface | Hit::Volume | Hit::SystemVolume | Hit::Dial | Hit::Look(_) | Hit::PointerSize => None,
             Hit::AskAllow | Hit::AskDeny | Hit::AskElsewhere | Hit::AskOption(_) | Hit::AskSend => self.answer(&hit),
             Hit::Switch(switch) => Some(UiMessage::UpdateSetting {
                 key: switch.key().into(),
@@ -1161,9 +1349,14 @@ impl Island {
                 let key = if model.notch() { "notch_reset" } else { "pill_reset" };
                 Some(UiMessage::UpdateSetting { key: key.into(), value: serde_json::Value::Null })
             }
-            Hit::Expand | Hit::FocusCapsule => {
+            Hit::Expand => {
                 self.alert = None;
-                self.open_on = (hit == Hit::FocusCapsule).then_some(Card::Timer);
+                self.open_on = None;
+                Some(self.opening())
+            }
+            Hit::FocusCapsule => {
+                self.alert = None;
+                self.open_on = Some(Card::Timer);
                 phase(IslandPhase::Expanded)
             }
             Hit::Alert => {
@@ -1265,6 +1458,7 @@ impl Island {
                 self.page = page;
                 self.strip = Strip::None;
                 self.copied = None;
+                (self.pages.editing, self.pages.file_copied) = (false, None);
                 if model.phase == IslandPhase::Full { None } else { phase(IslandPhase::Full) }
             }
             Hit::Pin => {
@@ -1282,14 +1476,145 @@ impl Island {
                 Toggle::Mic => SystemCmd::ToggleMic,
                 Toggle::Awake => SystemCmd::KeepAwake,
             }),
-            Hit::Clip(i) => {
-                let text = model.clipboard.get(i)?.clone();
-                let owner = self.windows.iter().find(|w| w.hwnd.0 as isize == self.active)?.hwnd;
-                if clipboard::set_text(owner, &text) {
-                    self.copied = Some(text);
+            Hit::Clip(id) => {
+                let done = match &model.clipboard.iter().find(|item| item.id == id)?.content {
+                    Content::Text(text) => clipboard::set_text(owner()?, text),
+                    Content::Picture(picture) => clipboard::set_picture(owner()?, picture),
+                };
+                self.copied = done.then_some(id);
+                None
+            }
+            Hit::ClipAs(id, how) => {
+                let Content::Text(text) = &model.clipboard.iter().find(|item| item.id == id)?.content else { return None };
+                let done = clipboard::set_text(owner()?, &clipboard::transform(text, how)?);
+                self.copied = done.then_some(id);
+                None
+            }
+            Hit::ClipOpen(id) => {
+                let Content::Text(text) = &model.clipboard.iter().find(|item| item.id == id)?.content else { return None };
+                Some(UiMessage::OpenLink { url: text.trim().to_string() })
+            }
+            Hit::ClipPin(id) => Some(UiMessage::PinClip { id }),
+            Hit::ClipRemove(id) => Some(UiMessage::RemoveClip { id }),
+            Hit::ClipFilter(filter) => {
+                (self.pages.filter, self.pages.clip_scroll) = (filter, 0);
+                None
+            }
+            Hit::ClipSearch => {
+                if !self.finding {
+                    let task = self.end_edit(true);
+                    self.begin_find();
+                    return task;
                 }
                 None
             }
+            Hit::ClipScroll(steps) => {
+                self.scroll_clips(steps);
+                None
+            }
+            Hit::FileScroll(steps) => {
+                self.scroll_files(steps);
+                None
+            }
+            Hit::File(i) => Some(UiMessage::OpenFile { path: file(i).filter(|e| !e.missing)?.path.clone() }),
+            Hit::FileShow(i) => Some(UiMessage::ShowFile { path: file(i)?.path.clone() }),
+            Hit::FileRemove(i) => {
+                self.pages.file_copied = None;
+                Some(UiMessage::RemoveFile { path: file(i)?.path.clone() })
+            }
+            Hit::FileCopy(i) => {
+                let entry = file(i).filter(|e| !e.missing)?;
+                let done = clipboard::set_files(owner()?, &[&entry.path]);
+                self.pages.file_copied = done.then_some(i);
+                None
+            }
+            Hit::ChooseFiles => {
+                self.page = Page::Files;
+                Some(UiMessage::ChooseFiles)
+            }
+            Hit::ClearFiles => {
+                (self.pages.file_copied, self.pages.file_scroll) = (None, 0);
+                Some(UiMessage::ClearFiles)
+            }
+            Hit::EditHome => {
+                self.pages.editing = !self.pages.editing;
+                self.page = Page::Home;
+                None
+            }
+            Hit::AddWidget(widget) => {
+                let mut list = home::chosen(model);
+                list.retain(|w| *w != widget);
+                list.push(widget);
+                widgets(list)
+            }
+            Hit::RemoveWidget(widget) => {
+                let mut list = home::chosen(model);
+                list.retain(|w| *w != widget);
+                widgets(list)
+            }
+            Hit::MoveWidget(widget) => {
+                widgets(home::moved_earlier(&home::chosen(model), widget, |l| home::arrange(l).len() == l.len()))
+            }
+            Hit::Arrange => {
+                self.arranging = match self.arranging {
+                    // A card taken out of the middle view is left behind on the way out.
+                    Some(_) => {
+                        if !model.cards().contains(&self.card) {
+                            self.card = model.home_card();
+                        }
+                        None
+                    }
+                    None => Some(self.card == Card::Mine),
+                };
+                self.strip = Strip::None;
+                None
+            }
+            Hit::ArrangeTab(mine) => {
+                self.arranging = Some(mine);
+                None
+            }
+            Hit::ShowCard(card) => {
+                let mut list = model.cards();
+                match list.iter().position(|c| *c == card) {
+                    // One card always stays.
+                    Some(at) if list.len() > 1 => {
+                        list.remove(at);
+                    }
+                    Some(_) => return None,
+                    None => list.push(card),
+                }
+                cards_setting(list)
+            }
+            Hit::MoveCard(card) => {
+                let mut list = model.cards();
+                let at = list.iter().position(|c| *c == card)?;
+                list.swap(at, at.checked_sub(1)?);
+                cards_setting(list)
+            }
+            Hit::BarArt(i) => {
+                let key = usize::from(i).checked_sub(1).and_then(|i| pixel::ART.get(i)).map_or("", |art| art.key);
+                set("bar_art", key.into())
+            }
+            Hit::AddBlock(block) => {
+                let mut list = mine::shown(model);
+                list.retain(|w| *w != block);
+                list.push(block);
+                blocks(list)
+            }
+            Hit::RemoveBlock(block) => {
+                let mut list = mine::shown(model);
+                list.retain(|w| *w != block);
+                blocks(list)
+            }
+            Hit::MoveBlock(block) => {
+                blocks(home::moved_earlier(&mine::shown(model), block, |l| mine::pack(l).len() == l.len()))
+            }
+            Hit::OpenHome => set("open_home", (!model.settings.open_home).into()),
+            Hit::PointerOn => set("pointer_on", (!model.settings.pointer_on).into()),
+            Hit::PointerStyle(i) => set("pointer_style", cursor::STYLES.get(usize::from(i))?.0.into()),
+            Hit::PointerColor(i) => set("pointer_color", cursor::COLORS.get(usize::from(i))?.0.into()),
+            Hit::PointerOutline(0) => set("pointer_outline_auto", true.into()),
+            Hit::PointerOutline(i) => set("pointer_outline", cursor::COLORS.get(usize::from(i) - 1)?.0.into()),
             Hit::ClearClips => Some(UiMessage::ClearClipboard),
             Hit::Card(card) => {
                 let from = if (card as i32) < (self.card as i32) { -1.0 } else { 1.0 };
@@ -1329,9 +1654,10 @@ impl Island {
         const ESCAPE: u32 = 0x1B;
         const SPACE: u32 = 0x20;
         // Page Up and Down, and the up and down arrows, turn the middle view's cards.
-        if self.editing.is_none() && self.phase() == IslandPhase::Expanded && matches!(code, 0x21 | 0x22 | 0x26 | 0x28) {
+        let turns = self.editing.is_none() && self.arranging.is_none() && self.phase() == IslandPhase::Expanded;
+        if turns && matches!(code, 0x21 | 0x22 | 0x26 | 0x28) {
             let steps = if matches!(code, 0x22 | 0x28) { 1 } else { -1 };
-            return self.show_card(self.card.step(steps), steps as f32);
+            return self.show_card(self.model.as_ref()?.step_card(self.card, steps), steps as f32);
         }
         if let Some((text, selected)) = &mut self.editing {
             match code {
@@ -1369,6 +1695,7 @@ impl Island {
                 self.strip = Strip::None;
                 None
             }
+            ESCAPE if self.arranging.is_some() => self.activate(Hit::Arrange),
             ESCAPE => Some(UiMessage::SetPhase { phase: IslandPhase::Compact }),
             TAB => {
                 let controls: Vec<Hit> = self.windows[index]
@@ -1398,6 +1725,10 @@ impl Island {
                     Some(Hit::SystemVolume) => self.nudge_volume(direction),
                     Some(Hit::Dial) => self.nudge_minutes(direction),
                     Some(Hit::Look(look)) => self.nudge_look(look, direction),
+                    Some(Hit::PointerSize) => {
+                        let size = self.model.as_ref()?.settings.pointer_size.saturating_add_signed(2 * direction);
+                        Some(UiMessage::UpdateSetting { key: "pointer_size".into(), value: size.into() })
+                    }
                     _ => None,
                 }
             }
@@ -1412,7 +1743,10 @@ impl Island {
     }
 
     fn type_char(&mut self, unit: u16) {
-        let most = if self.prompting { 500 } else if self.searching { 80 } else { 48 };
+        let most = if self.prompting { 500 } else if self.searching { 80 } else if self.finding { 60 } else { 48 };
+        if self.finding {
+            self.pages.clip_scroll = 0;
+        }
         let Some((text, selected)) = &mut self.editing else { return };
         // Ctrl+V arrives as 0x16; other control codes are handled as keys.
         if unit == 0x16 {

@@ -2,12 +2,15 @@
 
 use chrono::{Datelike, Days, Timelike};
 
-use super::menu::{count, gigabytes, grid_start, on_day, percent, rate, ring, sky, slider, status_icon, when};
+use super::mine;
+use super::menu::{CARD, count, gigabytes, grid_start, on_day, percent, rate, ring, sky, slider, status_icon, when};
 use super::scene::{
-    AMBER, Align, BORDER, CORAL, CREAM, CYAN, Card, Color, Font, Hit, LABEL, LABEL2, Look, MINT, Model, ON_CREAM, Page,
-    Painter, Rect, SURFACE, SURFACE_HOVER, Shape, Switch, Toggle, View, artwork, centre_of, short, toggle_look, wave,
+    AMBER, Align, CORAL, CREAM, CYAN, Card, Color, Font, Hit, LABEL, LABEL2, Look, MINT, Model, ON_CREAM, Page,
+    Painter, Rect, SURFACE, SURFACE_HOVER, Shape, Switch, Toggle, View, artwork, centre_of, picture, short, toggle_look,
+    wave,
 };
 use crate::approvals::wrap;
+use crate::clipboard::{Content, Item, Kind, color};
 use crate::assistant::Mic;
 use crate::feeds::{Event, condition};
 use crate::media::MediaCmd;
@@ -30,6 +33,7 @@ fn glyph(card: Card) -> char {
         Card::Agents => '\u{E99A}',
         Card::Ask => '\u{E8BD}',
         Card::Size => '\u{E740}',
+        Card::Mine => '\u{E734}',
     }
 }
 
@@ -41,7 +45,7 @@ fn page_of(card: Card) -> Page {
         Card::Calendar => Page::Calendar,
         Card::Clipboard => Page::Clipboard,
         Card::Music => Page::Music,
-        Card::Weather | Card::Clock => Page::Home,
+        Card::Weather | Card::Clock | Card::Mine => Page::Home,
         Card::Agents | Card::Ask => Page::Agents,
     }
 }
@@ -70,6 +74,7 @@ pub(super) fn hint(m: &Model, v: &View) -> Option<String> {
         Hit::HomeCard if v.card == m.home_card() => "This is your home card".to_string(),
         Hit::HomeCard => format!("Make {} the home card", v.card.title()),
         Hit::Menu(_) => "Full menu".to_string(),
+        Hit::Arrange => "Customize".to_string(),
         Hit::Dial => "Drag to set the time".to_string(),
         _ => return None,
     })
@@ -77,12 +82,13 @@ pub(super) fn hint(m: &Model, v: &View) -> Option<String> {
 
 /// The home button, a dot for each card, and the full menu, down the right side of `r`.
 fn rail(p: &mut Painter, m: &Model, v: &View, r: Rect) {
-    const GAP: f32 = 12.0;
+    let cards = m.cards();
+    let gap = (120.0 / cards.len().saturating_sub(1).max(1) as f32).min(12.0);
     let x = r.x + r.w - 18.0;
     // Hung from the top, so a dot is still under the pointer after the card changes height.
     let first = r.y + 44.0;
-    for (i, card) in Card::ALL.into_iter().enumerate() {
-        let y = first + i as f32 * GAP;
+    for (i, card) in cards.into_iter().enumerate() {
+        let y = first + i as f32 * gap;
         let hit = Hit::Card(card);
         let home = card == m.home_card();
         // The card on show is a longer mark, so it reads without colour.
@@ -94,8 +100,8 @@ fn rail(p: &mut Painter, m: &Model, v: &View, r: Rect) {
             (false, true) => CREAM,
             (false, false) => Color(1.0, 1.0, 1.0, 0.28),
         };
-        p.fill(Rect::new(x - w / 2.0, y - gliding * GAP - h / 2.0, w, h), w / 2.0, color);
-        p.control(Rect::new(x - 10.0, y - GAP / 2.0, 20.0, GAP), 8.0, hit);
+        p.fill(Rect::new(x - w / 2.0, y - gliding * gap - h / 2.0, w, h), w / 2.0, color);
+        p.control(Rect::new(x - 10.0, y - gap / 2.0, 20.0, gap), 8.0, hit);
     }
     // The home glyph is solid and amber on the home card, matching its dot.
     let (glyph, color) = if v.card == m.home_card() { ('\u{EA8A}', AMBER) } else { ('\u{E80F}', LABEL2) };
@@ -121,15 +127,17 @@ const HEAD: f32 = 44.0;
 pub(super) fn height(m: &Model, card: Card) -> f32 {
     let content = match card {
         Card::Timer => 0.0,
-        Card::Clock => 168.0,
-        Card::Controls | Card::Music => 172.0,
-        Card::Calendar => 188.0,
+        Card::Clock => 180.0,
+        Card::Controls => 180.0,
+        Card::Music => 182.0,
+        Card::Calendar => 196.0,
+        Card::Mine => mine::height(m),
         Card::Clipboard => m.clipboard.len().min(5) as f32 * 34.0 + 10.0,
-        Card::Weather => 178.0,
-        Card::System => 176.0,
+        Card::Weather => 184.0,
+        Card::System => 182.0,
         Card::Agents => 34.0 + m.agents().len().min(3) as f32 * 46.0 + 8.0,
         Card::Ask => ask_height(m),
-        Card::Size => 192.0,
+        Card::Size => 196.0,
     };
     (HEAD + content).max(SHORTEST)
 }
@@ -149,11 +157,12 @@ fn ask_height(m: &Model) -> f32 {
 
 /// Any card but the timer, inside `r`. `area` starts below the card's title.
 pub(super) fn card(p: &mut Painter, m: &Model, v: &View, r: Rect) {
-    p.text(Rect::new(r.x + 18.0, r.y + 12.0, 130.0, 22.0), v.card.title(), Font::Title, Align::Left, LABEL);
+    header(p, r, glyph(v.card), v.card.title());
+    pencil(p, r.x + r.w - 28.0, r.y + 23.0, false);
     if v.card == Card::Music {
         music_search(p, m, v, r);
     } else if let Some(note) = hint(m, v) {
-        p.text(Rect::new(r.x + 150.0, r.y + 14.0, r.w - 168.0, 18.0), note, Font::Small, Align::Right, LABEL2);
+        p.text(Rect::new(r.x + 160.0, r.y + 14.0, r.w - 204.0, 18.0), note, Font::Small, Align::Right, LABEL2);
     }
     let area = Rect::new(r.x + 18.0, r.y + 44.0, r.w - 36.0, r.h - 44.0);
     match v.card {
@@ -168,7 +177,24 @@ pub(super) fn card(p: &mut Painter, m: &Model, v: &View, r: Rect) {
         Card::Agents => agents(p, m, area),
         Card::Ask => ask_ai(p, m, v, area),
         Card::Size => size(p, m, v, area),
+        Card::Mine => mine::draw(p, m, v, area),
     }
+}
+
+pub(super) fn header(p: &mut Painter, r: Rect, glyph: char, title: &str) {
+    p.dot(r.x + 29.0, r.y + 23.0, 12.0, CARD);
+    p.icon(r.x + 29.0, r.y + 23.0, glyph, Font::Icon, LABEL);
+    p.text(Rect::new(r.x + 48.0, r.y + 12.0, 130.0, 22.0), title, Font::Title, Align::Left, LABEL);
+}
+
+/// Starts or ends choosing what the middle view holds.
+pub(super) fn pencil(p: &mut Painter, x: f32, y: f32, on: bool) {
+    p.icon_button(x, y, 11.0, Hit::Arrange, if on { '\u{E73E}' } else { '\u{E70F}' }, on, LABEL2);
+}
+
+/// The rounded block a card's content sits on.
+fn panel(p: &mut Painter, rect: Rect) {
+    p.fill(rect, 16.0, CARD);
 }
 
 /// An ordinary clock: a face with hands, and the time and date beside it.
@@ -178,6 +204,7 @@ fn clock(p: &mut Painter, m: &Model, area: Rect) {
         let angle = turn * std::f32::consts::TAU;
         (cx + angle.sin() * length, cy - angle.cos() * length)
     };
+    panel(p, Rect::new(area.x, area.y, area.w, 168.0));
     p.dot(cx, cy, radius, SURFACE);
     for hour in 0..12 {
         let turn = hour as f32 / 12.0;
@@ -213,24 +240,25 @@ fn size(p: &mut Painter, m: &Model, v: &View, area: Rect) {
         p.choice(rect, label, Hit::Style(mode), m.settings.island_mode == mode);
     }
     p.chip(Rect::new(area.x + area.w - 72.0, area.y, 72.0, 28.0), "Reset", Hit::ResetLook, None, LABEL);
+    panel(p, Rect::new(area.x, area.y + 34.0, area.w, 100.0));
     for (i, look) in Look::ALL.into_iter().enumerate() {
-        let y = area.y + 36.0 + i as f32 * 31.0;
+        let y = area.y + 38.0 + i as f32 * 31.0;
         let value = match (look, v.sizing) {
             (Look::Size, Some(dragged)) => dragged,
             _ => look.value(&m.settings, notch),
         };
-        p.text(Rect::new(area.x, y, 60.0, 30.0), look.title(), Font::Label, Align::Left, LABEL2);
-        slider(p, Rect::new(area.x + 68.0, y, area.w - 132.0, 30.0), look.level(value), Hit::Look(look));
-        p.text(Rect::new(area.x + area.w - 54.0, y, 54.0, 30.0), look.text(value), Font::Label, Align::Right, LABEL);
+        p.text(Rect::new(area.x + 10.0, y, 56.0, 30.0), look.title(), Font::Label, Align::Left, LABEL2);
+        slider(p, Rect::new(area.x + 72.0, y, area.w - 144.0, 30.0), look.level(value), Hit::Look(look));
+        p.text(Rect::new(area.x + area.w - 64.0, y, 54.0, 30.0), look.text(value), Font::Label, Align::Right, LABEL);
     }
     let mut x = area.x;
     for switch in Switch::ALL {
         let width = if switch == Switch::Peek { 128.0 } else { 98.0 };
-        p.choice(Rect::new(x, area.y + 134.0, width, 28.0), switch.title(), Hit::Switch(switch), switch.on(&m.settings));
+        p.choice(Rect::new(x, area.y + 140.0, width, 28.0), switch.title(), Hit::Switch(switch), switch.on(&m.settings));
         x += width + 8.0;
     }
     let note = if v.sizing.is_some() { "Let go to resize" } else { "Width shows on the closed bar" };
-    p.text(Rect::new(area.x, area.y + 166.0, area.w, 16.0), note, Font::Small, Align::Left, LABEL2);
+    p.text(Rect::new(area.x, area.y + 171.0, area.w, 16.0), note, Font::Small, Align::Left, LABEL2);
 }
 
 /// The program's own name, out of the command that starts it.
@@ -335,7 +363,8 @@ fn ask_ai(p: &mut Painter, m: &Model, v: &View, area: Rect) {
     }
 
     if talk.asked.is_empty() {
-        let line = |i: f32| Rect::new(area.x, area.y + 44.0 + i * 18.0, area.w, 18.0);
+        panel(p, Rect::new(area.x, area.y + 38.0, area.w, 110.0));
+        let line = |i: f32| Rect::new(area.x + 10.0, area.y + 44.0 + i * 18.0, area.w - 20.0, 18.0);
         if acts {
             p.text(line(0.0), "Do it uses your PC for you.", Font::Label, Align::Left, LABEL);
             p.text(line(1.0), "Press the mic or Ctrl+Alt+V to speak.", Font::Small, Align::Left, LABEL2);
@@ -402,6 +431,12 @@ fn volume(p: &mut Painter, m: &Model, area: Rect, y: f32) {
     p.text(Rect::new(area.x + area.w - 42.0, y, 42.0, 30.0), text, Font::Label, Align::Right, LABEL);
 }
 
+/// The volume slider on a block of its own.
+fn volume_block(p: &mut Painter, m: &Model, area: Rect, y: f32) {
+    panel(p, Rect::new(area.x, y, area.w, 36.0));
+    volume(p, m, Rect::new(area.x + 6.0, area.y, area.w - 16.0, area.h), y + 3.0);
+}
+
 fn controls(p: &mut Painter, m: &Model, area: Rect) {
     let toggle = |t: Toggle, name: &'static str| {
         let (glyph, _, on) = toggle_look(m, t);
@@ -421,16 +456,21 @@ fn controls(p: &mut Painter, m: &Model, area: Rect) {
     for (i, (glyph, name, on, hit)) in tiles.into_iter().enumerate() {
         let tile = Rect::new(area.x + (i % 4) as f32 * (width + 8.0), area.y + (i / 4) as f32 * 66.0, width, 60.0);
         let drawn = p.scene.shapes.len();
-        p.fill(tile, 12.0, if p.hovered(&hit) { SURFACE_HOVER } else { SURFACE });
-        let (well, ink) = if on { (CREAM, ON_CREAM) } else { (Color(1.0, 1.0, 1.0, 0.09), LABEL) };
+        let fill = match (on, p.hovered(&hit)) {
+            (true, false) => CREAM,
+            (true, true) => CREAM.alpha(0.86),
+            (false, false) => CARD,
+            (false, true) => SURFACE_HOVER,
+        };
+        p.fill(tile, 16.0, fill);
+        let ink = if on { ON_CREAM } else { LABEL };
         let cx = tile.x + tile.w / 2.0;
-        p.dot(cx, tile.y + 22.0, 15.0, well);
-        p.icon(cx, tile.y + 22.0, glyph, Font::Icon, ink);
-        p.text(Rect::new(tile.x + 2.0, tile.y + 39.0, tile.w - 4.0, 18.0), name, Font::Small, Align::Center, LABEL);
-        p.control(tile, 12.0, hit);
+        p.icon(cx, tile.y + 21.0, glyph, Font::IconLarge, ink);
+        p.text(Rect::new(tile.x + 2.0, tile.y + 38.0, tile.w - 4.0, 18.0), name, Font::Small, Align::Center, ink);
+        p.control(tile, 16.0, hit);
         p.rise(drawn, i as f32 * 0.035);
     }
-    volume(p, m, area, area.y + 136.0);
+    volume_block(p, m, area, area.y + 134.0);
 }
 
 /// Laid out like the iPhone's calendar widget: the day and its events, with the month beside it.
@@ -485,6 +525,7 @@ fn calendar(p: &mut Painter, m: &Model, v: &View, area: Rect) {
 
     let left = area.x + LEFT + 12.0;
     let cell = (area.x + area.w - left) / 7.0;
+    panel(p, Rect::new(left - 4.0, area.y - 4.0, area.x + area.w - left + 8.0, 188.0));
     p.text(Rect::new(left + 4.0, area.y, 110.0, 18.0), v.month.format("%B").to_string().to_uppercase(), Font::Strong, Align::Left, RED);
     let right = area.x + area.w;
     p.icon_button(right - 36.0, area.y + 9.0, 10.0, Hit::Month(-1), '\u{E76B}', false, LABEL);
@@ -526,66 +567,90 @@ fn clipboard(p: &mut Painter, m: &Model, v: &View, area: Rect) {
         return empty(p, area, '\u{E77F}', "Clipboard history is off", Some(("Turn it on", Hit::ClipHistory)));
     }
     if m.clipboard.is_empty() {
-        return empty(p, area, '\u{E77F}', "Copy some text and it shows up here", None);
+        return empty(p, area, '\u{E77F}', "Copy something and it shows up here", None);
     }
     let rows = (area.h / 34.0).max(1.0) as usize;
-    for (i, text) in m.clipboard.iter().take(rows).enumerate() {
+    for (i, item) in m.clipboard.iter().take(rows).enumerate() {
         let row = Rect::new(area.x, area.y + i as f32 * 34.0, area.w, 30.0);
-        let (hit, drawn) = (Hit::Clip(i), p.scene.shapes.len());
-        p.fill(row, 10.0, if p.hovered(&hit) { SURFACE_HOVER } else { SURFACE });
-        let preview = text.chars().take(200).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
-        p.text(Rect::new(row.x + 12.0, row.y, row.w - 80.0, row.h), short(&preview, 44), Font::Label, Align::Left, LABEL);
-        if v.copied.as_ref() == Some(text) {
+        let (hit, drawn) = (Hit::Clip(item.id), p.scene.shapes.len());
+        p.fill(row, 12.0, if p.hovered(&hit) { SURFACE_HOVER } else { CARD });
+        clip_mark(p, item, row.x + 18.0, row.y + 15.0);
+        let preview = match &item.content {
+            Content::Text(text) => text.chars().take(200).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" "),
+            Content::Picture(shot) => format!("Picture · {} × {}", shot.width, shot.height),
+        };
+        p.text(Rect::new(row.x + 34.0, row.y, row.w - 102.0, row.h), short(&preview, 40), Font::Label, Align::Left, LABEL);
+        if v.copied == Some(item.id) {
             p.text(Rect::new(row.x + row.w - 70.0, row.y, 58.0, row.h), "Copied", Font::Strong, Align::Right, MINT);
         } else {
             p.icon(row.x + row.w - 18.0, row.y + row.h / 2.0, '\u{E8C8}', Font::Icon, LABEL2);
         }
-        p.control(row, 10.0, hit);
+        p.control(row, 12.0, hit);
         p.rise(drawn, i as f32 * 0.035);
     }
 }
 
+/// A swatch, a small picture or a glyph saying what was copied.
+pub(super) fn clip_mark(p: &mut Painter, item: &Item, x: f32, y: f32) {
+    let glyph = match (&item.content, item.kind()) {
+        (Content::Picture(shot), _) => {
+            return picture(p, &shot.thumb, Rect::new(x - 10.0, y - 10.0, 20.0, 20.0), 5.0, true);
+        }
+        (Content::Text(text), Kind::Color) => {
+            let (r, g, b) = color(text).unwrap_or_default();
+            return p.dot(x, y, 7.0, Color(f32::from(r) / 255.0, f32::from(g) / 255.0, f32::from(b) / 255.0, 1.0));
+        }
+        (_, Kind::Link) => '\u{E71B}',
+        (_, Kind::Code) => '\u{E943}',
+        _ => '\u{E8D2}',
+    };
+    p.icon(x, y, glyph, Font::Icon, LABEL2);
+}
+
 fn music(p: &mut Painter, m: &Model, area: Rect) {
     let bottom = area.y + 136.0;
+    let block = Rect::new(area.x, area.y, area.w, 128.0);
+    panel(p, block);
     let Some(media) = m.media() else {
         empty(p, area, '\u{E8D6}', "Nothing playing", None);
-        return volume(p, m, area, bottom);
+        return volume_block(p, m, area, bottom);
     };
-    artwork(p, media, Rect::new(area.x, area.y, 92.0, 92.0), 14.0);
+    artwork(p, media, Rect::new(area.x + 10.0, area.y + 10.0, 84.0, 84.0), 14.0);
     let left = area.x + 106.0;
-    let width = area.x + area.w - left;
-    p.text(Rect::new(left, area.y + 2.0, width, 22.0), media.title.clone(), Font::Title, Align::Left, LABEL);
-    p.text(Rect::new(left, area.y + 25.0, width, 18.0), media.artist.clone(), Font::Label, Align::Left, LABEL2);
-    let (cx, y) = (left + width / 2.0, area.y + 70.0);
+    let width = area.x + area.w - left - 10.0;
+    p.text(Rect::new(left, area.y + 12.0, width, 22.0), media.title.clone(), Font::Title, Align::Left, LABEL);
+    p.text(Rect::new(left, area.y + 35.0, width, 18.0), media.artist.clone(), Font::Label, Align::Left, LABEL2);
+    let (cx, y) = (left + width / 2.0, area.y + 74.0);
     for (dx, r, cmd, glyph) in [
         (-48.0, 15.0, MediaCmd::Previous, '\u{E892}'),
         (0.0, 18.0, MediaCmd::PlayPause, if media.playing { '\u{E769}' } else { '\u{E768}' }),
         (48.0, 15.0, MediaCmd::Next, '\u{E893}'),
     ] {
-        p.icon_button(cx + dx, y, r, Hit::Media(cmd), glyph, false, LABEL);
+        p.icon_button(cx + dx, y, r, Hit::Media(cmd), glyph, cmd == MediaCmd::PlayPause, LABEL);
     }
     if media.duration_secs > 0 {
         let done = (media.position_secs as f32 / media.duration_secs as f32).clamp(0.0, 1.0);
         let clock = |secs: u32| format!("{}:{:02}", secs / 60, secs % 60);
-        p.fill(Rect::new(area.x, area.y + 104.0, area.w, 4.0), 2.0, SURFACE_HOVER);
-        p.fill(Rect::new(area.x, area.y + 104.0, area.w * done * p.intro(), 4.0), 2.0, LABEL);
-        p.text(Rect::new(area.x, area.y + 112.0, 60.0, 16.0), clock(media.position_secs), Font::Small, Align::Left, LABEL2);
-        p.text(Rect::new(area.x + area.w - 60.0, area.y + 112.0, 60.0, 16.0), clock(media.duration_secs), Font::Small, Align::Right, LABEL2);
+        let track = Rect::new(area.x + 10.0, area.y + 101.0, area.w - 20.0, 4.0);
+        p.fill(track, 2.0, SURFACE_HOVER);
+        p.fill(Rect::new(track.x, track.y, track.w * done * p.intro(), 4.0), 2.0, LABEL);
+        p.text(Rect::new(track.x, area.y + 108.0, 60.0, 16.0), clock(media.position_secs), Font::Small, Align::Left, LABEL2);
+        p.text(Rect::new(track.x + track.w - 60.0, area.y + 108.0, 60.0, 16.0), clock(media.duration_secs), Font::Small, Align::Right, LABEL2);
     }
-    volume(p, m, area, bottom);
+    volume_block(p, m, area, bottom);
 }
 
 /// Type a song to play it on YouTube Music, or just open the player.
 fn music_search(p: &mut Painter, m: &Model, v: &View, r: Rect) {
     // One button to open the player, and a second to close it once it exists.
     let buttons = if m.player { 2.0 } else { 1.0 };
-    let field = Rect::new(r.x + 84.0, r.y + 9.0, r.w - 102.0 - buttons * 30.0, 28.0);
+    let field = Rect::new(r.x + 112.0, r.y + 9.0, r.w - 156.0 - buttons * 30.0, 28.0);
     p.fill(field, 10.0, if v.query.is_some() || p.hovered(&Hit::MusicSearch) { SURFACE_HOVER } else { SURFACE });
     let shown = match &v.query {
         Some(typed) => {
             p.scene.shapes.push(Shape::Stroke { rect: field, radius: 10.0, color: CREAM, width: 1.2 });
             // The end of a long name stays in view.
-            let skipped = typed.chars().count().saturating_sub(28);
+            let skipped = typed.chars().count().saturating_sub(20);
             let mut text: String = typed.chars().skip(skipped).collect();
             if skipped > 0 {
                 text.insert(0, '…');
@@ -600,7 +665,7 @@ fn music_search(p: &mut Painter, m: &Model, v: &View, r: Rect) {
         p.text(Rect::new(field.x + 10.0, field.y, field.w - 14.0, field.h), prompt, Font::Label, Align::Left, LABEL2);
     }
     p.control(field, 10.0, Hit::MusicSearch);
-    let right = r.x + r.w - 18.0;
+    let right = r.x + r.w - 46.0;
     p.icon_button(right - 12.0 - (buttons - 1.0) * 30.0, r.y + 23.0, 13.0, Hit::MusicOpen, '\u{E8A7}', false, LABEL);
     if m.player {
         p.icon_button(right - 12.0, r.y + 23.0, 13.0, Hit::MusicClose, '\u{E711}', false, LABEL);
@@ -625,6 +690,8 @@ fn weather(p: &mut Painter, m: &Model, area: Rect) {
     p.text(Rect::new(left, area.y + 2.0, width, 18.0), condition(w.code), Font::Strong, Align::Left, LABEL);
     p.text(Rect::new(left, area.y + 22.0, width, 18.0), format!("{} · H {}° L {}°", w.city, w.high, w.low), Font::Small, Align::Left, LABEL2);
     let column = area.w / 4.0;
+    panel(p, Rect::new(area.x, area.y + 52.0, area.w, 72.0));
+    panel(p, Rect::new(area.x, area.y + 130.0, area.w, 42.0));
     for (i, hour) in w.hours.iter().take(4).enumerate() {
         let x = area.x + column * i as f32;
         let cell = |y: f32| Rect::new(x, y, column, 16.0);
@@ -632,7 +699,6 @@ fn weather(p: &mut Painter, m: &Model, area: Rect) {
         sky(p, x + column / 2.0, area.y + 90.0, 0.9, hour.code);
         p.text(cell(area.y + 104.0), format!("{}°", hour.temp), Font::Label, Align::Center, LABEL);
     }
-    p.line((area.x, area.y + 128.0), (area.x + area.w, area.y + 128.0), 1.0, BORDER);
     for (i, day) in w.days.iter().take(4).enumerate() {
         let x = area.x + column * i as f32;
         let cell = |y: f32| Rect::new(x, y, column, 16.0);
@@ -652,7 +718,8 @@ fn system(p: &mut Painter, m: &Model, area: Rect) {
     ];
     for (i, (value, color, label)) in dials.into_iter().enumerate() {
         let x = area.x + third * (i as f32 + 0.5);
-        ring(p, x, area.y + 36.0, 32.0, value, color);
+        panel(p, Rect::new(area.x + third * i as f32 + 2.0, area.y, third - 4.0, 96.0));
+        ring(p, x, area.y + 40.0, 30.0, value, color);
         p.text(Rect::new(x - 50.0, area.y + 74.0, 100.0, 16.0), label, Font::Small, Align::Center, LABEL2);
     }
     let battery = match s.battery {
@@ -664,10 +731,11 @@ fn system(p: &mut Painter, m: &Model, area: Rect) {
         ("Memory used", format!("{:.1} of {:.0} GB", gigabytes(s.mem_used), gigabytes(s.mem_total))),
         ("Network", format!("↓ {}   ↑ {}", rate(s.net_down), rate(s.net_up))),
     ];
+    panel(p, Rect::new(area.x, area.y + 102.0, area.w, 70.0));
     for (i, (name, value)) in rows.into_iter().enumerate() {
-        let y = area.y + 100.0 + i as f32 * 22.0;
-        p.text(Rect::new(area.x, y, 100.0, 18.0), name, Font::Small, Align::Left, LABEL2);
-        p.text(Rect::new(area.x + 100.0, y, area.w - 100.0, 18.0), value, Font::Small, Align::Right, LABEL);
+        let y = area.y + 107.0 + i as f32 * 21.0;
+        p.text(Rect::new(area.x + 12.0, y, 100.0, 18.0), name, Font::Small, Align::Left, LABEL2);
+        p.text(Rect::new(area.x + 112.0, y, area.w - 124.0, 18.0), value, Font::Small, Align::Right, LABEL);
     }
 }
 
@@ -705,7 +773,7 @@ fn agents(p: &mut Painter, m: &Model, area: Rect) {
     let rows = ((area.h - 34.0) / 46.0).max(1.0) as usize;
     for (i, a) in agents.iter().take(rows).enumerate() {
         let row = Rect::new(area.x, top + i as f32 * 46.0, area.w, 42.0);
-        p.fill(row, 12.0, Color(1.0, 1.0, 1.0, 0.055));
+        p.fill(row, 14.0, CARD);
         status_icon(p, a, row.x + 20.0, row.y + 21.0);
         let color = match a.state {
             AgentState::Working => CYAN,
@@ -734,6 +802,7 @@ pub(super) fn glance(p: &mut Painter, m: &Model, r: Rect) {
     match m.home_card() {
         // Neither has anything to sum up.
         Card::Timer | Card::Size => {}
+        Card::Mine => mine::glance(p, m, r),
         Card::Clock => {
             let date = m.now.format("%a %-d %b").to_string();
             let width = (p.measure)(&date, Font::Small).ceil() + 4.0;
@@ -777,8 +846,8 @@ pub(super) fn glance(p: &mut Painter, m: &Model, r: Rect) {
             let note = match m.clipboard.len() {
                 _ if !m.settings.clipboard_history => "History off".to_string(),
                 0 => "Nothing copied".to_string(),
-                1 => "1 copied text".to_string(),
-                n => format!("{n} copied texts"),
+                1 => "1 copied item".to_string(),
+                n => format!("{n} copied items"),
             };
             icon_line(p, glyph(Card::Clipboard), CYAN, note);
         }
@@ -843,7 +912,9 @@ pub(super) fn show(p: &mut Painter, m: &Model, v: &View, r: Rect, timer: impl Fn
     p.scene.shapes.push(Shape::Clip(window));
     let moved = Rect::new(window.x, window.y + v.slide, window.w, window.h);
     let drawn = p.scene.shapes.len();
-    if v.card == Card::Timer {
+    if v.arranging.is_some() {
+        mine::arrange(p, m, v, moved);
+    } else if v.card == Card::Timer {
         timer(p, moved);
     } else {
         card(p, m, v, moved);

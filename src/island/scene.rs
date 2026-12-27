@@ -6,11 +6,13 @@ use std::sync::Arc;
 use chrono::{DateTime, Local, NaiveDate};
 
 use super::{ask, cards, menu};
+use crate::picture::Thumb;
+use crate::shelf::Shelf;
 use crate::alerts::{Alert, Open, Tint};
 use crate::assistant::Mic;
 use crate::usage::Usage;
 use crate::agents::AgentCapsule;
-use crate::clipboard::History;
+use crate::clipboard::{History, Transform};
 use crate::feeds::{CalendarState, WeatherState};
 use crate::media::{MediaCmd, MediaInfo};
 use crate::model::{
@@ -105,6 +107,9 @@ pub enum Shape {
     Triangle { points: [(f32, f32); 3], color: Color },
     Text { rect: Rect, text: String, font: Font, align: Align, color: Color },
     Art { rect: Rect, radius: f32 },
+    /// A small picture: a copied image, a file preview or a pointer. `cover` crops it to fill the
+    /// rectangle; otherwise all of it is shown inside.
+    Picture { thumb: Arc<Thumb>, rect: Rect, radius: f32, cover: bool },
     /// Liquid Glass light: a soft sheen over the body and a bright rim.
     Glass { rect: Rect, radius: f32, notch: bool },
     Clip(Rect),
@@ -135,7 +140,7 @@ impl Shape {
                 points.iter_mut().for_each(|p| p.1 += down);
                 color.3 *= alpha;
             }
-            Shape::Art { rect, .. } => rect.y += down,
+            Shape::Art { rect, .. } | Shape::Picture { rect, .. } => rect.y += down,
             Shape::Glass { .. } | Shape::Clip(_) | Shape::Unclip => {}
         }
     }
@@ -219,9 +224,52 @@ pub enum Hit {
     ScreenshotTile,
     Quiet,
     SystemVolume,
-    Clip(usize),
+    /// Copies a remembered item back, by its id.
+    Clip(u64),
     ClearClips,
     ClipHistory,
+    ClipPin(u64),
+    ClipRemove(u64),
+    /// Copies an item back in another spelling.
+    ClipAs(u64, Transform),
+    ClipOpen(u64),
+    /// A filter of the clipboard page, by its place in the list.
+    ClipFilter(u8),
+    ClipSearch,
+    ClipScroll(i32),
+    /// A file on the shelf, by its place: open it, or drag it out.
+    File(usize),
+    FileShow(usize),
+    FileCopy(usize),
+    FileRemove(usize),
+    FileScroll(i32),
+    ChooseFiles,
+    ClearFiles,
+    /// Starts or ends choosing the Home page's widgets.
+    EditHome,
+    AddWidget(Widget),
+    RemoveWidget(Widget),
+    /// Moves a widget one place towards the start.
+    MoveWidget(Widget),
+    OpenHome,
+    /// Starts or ends customising the middle view.
+    Arrange,
+    /// Which of the two things is being customised: My card, or the cards.
+    ArrangeTab(bool),
+    /// Puts a card in the middle view, or takes it out.
+    ShowCard(Card),
+    MoveCard(Card),
+    AddBlock(Widget),
+    /// The pixel picture in the closed bar: 0 for none, else one more than its place.
+    BarArt(u8),
+    RemoveBlock(Widget),
+    MoveBlock(Widget),
+    PointerOn,
+    PointerStyle(u8),
+    PointerColor(u8),
+    /// 0 picks the outline automatically; the rest are colours.
+    PointerOutline(u8),
+    PointerSize,
     Day(NaiveDate),
     Month(i32),
     MonthToday,
@@ -248,8 +296,102 @@ pub enum Page {
     Music,
     Calendar,
     Clipboard,
+    Files,
+    Pointer,
     Agents,
     System,
+}
+
+/// A block of the full menu's Home page. The page is a grid of four columns and two rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Widget {
+    Music,
+    Weather,
+    Today,
+    Focus,
+    System,
+    Clock,
+    Clipboard,
+    Controls,
+    Agents,
+    Files,
+}
+
+impl Widget {
+    pub const ALL: [Widget; 10] = [
+        Widget::Music,
+        Widget::Weather,
+        Widget::Today,
+        Widget::Focus,
+        Widget::Clock,
+        Widget::Clipboard,
+        Widget::Controls,
+        Widget::System,
+        Widget::Agents,
+        Widget::Files,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Widget::Music => "Music",
+            Widget::Weather => "Weather",
+            Widget::Today => "Today",
+            Widget::Focus => "Focus",
+            Widget::System => "System",
+            Widget::Clock => "Clock",
+            Widget::Clipboard => "Clipboard",
+            Widget::Controls => "Controls",
+            Widget::Agents => "AI agents",
+            Widget::Files => "Files",
+        }
+    }
+
+    /// The name it is saved under.
+    pub fn key(self) -> &'static str {
+        match self {
+            Widget::Music => "music",
+            Widget::Weather => "weather",
+            Widget::Today => "today",
+            Widget::Focus => "focus",
+            Widget::System => "system",
+            Widget::Clock => "clock",
+            Widget::Clipboard => "clipboard",
+            Widget::Controls => "controls",
+            Widget::Agents => "agents",
+            Widget::Files => "files",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Widget> {
+        Widget::ALL.into_iter().find(|w| w.key() == key)
+    }
+
+    /// Columns it takes; every widget is one row tall.
+    pub fn columns(self) -> usize {
+        match self {
+            Widget::Music | Widget::Clipboard | Widget::Controls | Widget::Agents => 2,
+            _ => 1,
+        }
+    }
+}
+
+/// What the pages of the full menu keep between frames.
+#[derive(Debug, Clone, Default)]
+pub struct PageState {
+    /// The Home page is having its widgets chosen.
+    pub editing: bool,
+    pub filter: u8,
+    pub clip_scroll: usize,
+    pub file_scroll: usize,
+    /// What the clipboard is being searched for, and whether the box has the keyboard.
+    pub search: String,
+    pub searching: bool,
+    /// The pointers as they would look, in the order the Pointer page shows them.
+    pub pointers: Arc<Vec<Arc<Thumb>>>,
+    /// The size being dragged, applied when the button is let go.
+    pub pointer_size: Option<u32>,
+    /// The shelf file just copied.
+    pub file_copied: Option<usize>,
 }
 
 /// The cards of the middle view, in the order the wheel steps through them.
@@ -267,11 +409,14 @@ pub enum Card {
     Agents,
     Ask,
     Size,
+    /// The user's own card, filled with blocks they choose.
+    Mine,
 }
 
 impl Card {
-    pub const ALL: [Card; 11] = [
+    pub const ALL: [Card; 12] = [
         Card::Timer,
+        Card::Mine,
         Card::Clock,
         Card::Controls,
         Card::Calendar,
@@ -297,6 +442,7 @@ impl Card {
             Card::Agents => "AI agents",
             Card::Ask => "Ask AI",
             Card::Size => "Size & shape",
+            Card::Mine => "My card",
         }
     }
 
@@ -314,18 +460,31 @@ impl Card {
             Card::Agents => "agents",
             Card::Ask => "ask",
             Card::Size => "size",
+            Card::Mine => "mine",
         }
     }
 
     pub fn from_key(key: &str) -> Option<Card> {
         Card::ALL.into_iter().find(|c| c.key() == key)
     }
+}
 
-    /// The card `steps` along, going round at either end.
-    pub fn step(self, steps: i32) -> Card {
-        let at = Card::ALL.iter().position(|&c| c == self).unwrap_or(0) as i32;
-        Card::ALL[(at + steps).rem_euclid(Card::ALL.len() as i32) as usize]
+/// The saved cards of the middle view; all of them if none that is saved is known.
+pub fn cards_of(settings: &Settings) -> Vec<Card> {
+    let mut out: Vec<Card> = Vec::new();
+    for card in settings.cards.iter().filter_map(|k| Card::from_key(k)) {
+        if !out.contains(&card) {
+            out.push(card);
+        }
     }
+    if out.is_empty() { Card::ALL.to_vec() } else { out }
+}
+
+/// The home card: the saved one, or the first card if it was taken out.
+pub fn home_of(settings: &Settings) -> Card {
+    let saved = Card::from_key(&settings.home_card).unwrap_or_default();
+    let cards = cards_of(settings);
+    if cards.contains(&saved) { saved } else { cards[0] }
 }
 
 /// An on/off switch on the size card.
@@ -338,6 +497,14 @@ pub enum Switch {
 
 impl Switch {
     pub const ALL: [Switch; 3] = [Switch::Peek, Switch::AutoHide, Switch::BlackBar];
+
+    pub fn glyph(self) -> char {
+        match self {
+            Switch::Peek => '\u{E7B3}',
+            Switch::AutoHide => '\u{E890}',
+            Switch::BlackBar => '\u{E7F4}',
+        }
+    }
 
     pub fn title(self) -> &'static str {
         match self {
@@ -465,6 +632,7 @@ pub struct Model {
     pub goal_pct: u8,
     pub system: Arc<SystemInfo>,
     pub clipboard: History,
+    pub shelf: Shelf,
     pub weather: Arc<WeatherState>,
     pub events: Arc<CalendarState>,
     pub usage: Arc<Usage>,
@@ -476,6 +644,10 @@ pub struct Model {
 impl Model {
     pub fn media(&self) -> Option<&MediaInfo> {
         self.media.as_ref().filter(|_| self.settings.show_media)
+    }
+    /// The song the closed bar is showing. A paused one stays only in the opened island.
+    pub fn bar_media(&self) -> Option<&MediaInfo> {
+        self.media().filter(|media| media.on_bar)
     }
     pub fn agents(&self) -> &[AgentCapsule] {
         if self.settings.show_agents { &self.agents } else { &[] }
@@ -504,8 +676,26 @@ impl Model {
         // Glass needs to let the blur through; dark enough that white text still reads.
         OBSIDIAN.alpha(if self.glass() { o * 0.56 } else { o })
     }
+    /// The cards of the middle view, in the user's order.
+    pub fn cards(&self) -> Vec<Card> {
+        cards_of(&self.settings)
+    }
+
+    /// The card `steps` along from `card`, going round at either end.
+    pub fn step_card(&self, card: Card, steps: i32) -> Card {
+        let cards = self.cards();
+        let count = cards.len() as i32;
+        let at = match cards.iter().position(|&c| c == card) {
+            Some(at) => at as i32,
+            // From a card that was taken out, forward starts at the first.
+            None if steps > 0 => -1,
+            None => count,
+        };
+        cards[(at + steps).rem_euclid(count) as usize]
+    }
+
     pub fn home_card(&self) -> Card {
-        Card::from_key(&self.settings.home_card).unwrap_or_default()
+        home_of(&self.settings)
     }
     pub fn glass(&self) -> bool {
         self.settings.liquid_glass && !self.reduce_transparency && !self.high_contrast
@@ -541,7 +731,8 @@ pub struct View {
     /// Minutes under the pointer while the sun is being dragged.
     pub dial: Option<u32>,
     /// The clipboard entry that was just copied back.
-    pub copied: Option<Arc<str>>,
+    /// The clipboard item just copied back.
+    pub copied: Option<u64>,
     /// The card to drop down while the island is closed.
     pub alert: Option<Arc<Alert>>,
     /// The card of the middle view, and how far it still has to slide into place.
@@ -561,6 +752,9 @@ pub struct View {
     /// The "Ask AI" box and whether it has the keyboard.
     pub draft: String,
     pub typing: bool,
+    pub pages: PageState,
+    /// The middle view is being customised: true on My card's tab, false on the cards'.
+    pub arranging: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -629,17 +823,47 @@ const TUCKED_REACH: f32 = 9.0;
 
 /// Whether the closed bar sums up the home card: nothing live has a better claim to it.
 fn glancing(m: &Model) -> bool {
-    !matches!(m.home_card(), Card::Timer | Card::Size) && m.media().is_none() && m.session.is_none()
+    let says_something = match m.home_card() {
+        Card::Timer | Card::Size => false,
+        // My card has something to say once it holds the clock or the weather.
+        Card::Mine => super::mine::glances(m),
+        _ => true,
+    };
+    says_something && m.bar_media().is_none() && m.session.is_none()
+}
+
+/// The room a pixel picture takes at the left of the closed bar.
+const ART_WIDTH: f32 = 26.0;
+
+/// Whether a pixel picture is on screen and moving: in a closed bar `height` tall, or in the
+/// editor, where every one of them is shown to choose from.
+pub fn art_moving(m: &Model, v: &View, height: f32) -> bool {
+    if m.reduce_motion || v.tucked {
+        return false;
+    }
+    let choosing = v.phase == IslandPhase::Expanded && v.arranging == Some(true);
+    let in_bar = height <= BAR_H
+        && v.ask.is_none()
+        && v.alert.is_none()
+        && m.ai.mic == Mic::Off
+        && m.bar_media().is_none()
+        && super::pixel::from_key(&m.settings.bar_art).is_some();
+    choosing || in_bar
 }
 
 /// How much wider the closed bar gets for what it has to say.
 fn bar_extra(m: &Model) -> f32 {
-    match m.home_card() {
+    let art = match super::pixel::from_key(&m.settings.bar_art) {
+        Some(_) if m.ai.mic == Mic::Off && m.bar_media().is_none() => ART_WIDTH,
+        _ => 0.0,
+    };
+    art + match m.home_card() {
         _ if m.ai.mic != Mic::Off => MUSIC_EXTRA,
         // A song title needs more room than a timer does.
-        _ if m.media().is_some() => MUSIC_EXTRA,
+        _ if m.bar_media().is_some() => MUSIC_EXTRA,
         Card::Calendar if glancing(m) => MUSIC_EXTRA,
         Card::Weather if glancing(m) => 24.0,
+        Card::Mine if glancing(m) => (super::mine::bar_need(m) - m.bar_width()).max(0.0),
         _ => 0.0,
     }
 }
@@ -659,10 +883,15 @@ pub fn body_size(m: &Model, v: &View) -> (f32, f32, f32) {
         return (m.closed_width(), TUCKED_H, 2.0);
     }
     match v.phase {
-        IslandPhase::Full => big(700.0, 388.0, 26.0, 28.0),
+        // Choosing widgets takes a tray under the grid.
+        IslandPhase::Full => {
+            let tray = if v.page == Page::Home && v.pages.editing { super::home::TRAY } else { 0.0 };
+            big(700.0, 388.0 + tray, 26.0, 28.0)
+        }
         IslandPhase::Expanded => {
             // Each card is as tall as what it holds. Only the timer has the music bar and a strip.
             let height = match v.card {
+                _ if v.arranging.is_some() => super::mine::editor_height(m, v),
                 Card::Timer => {
                     let media = if m.media().is_some() { 50.0 } else { 0.0 };
                     let strip = if v.strip == Strip::None { 0.0 } else { 40.0 };
@@ -897,7 +1126,7 @@ fn bar(p: &mut Painter, m: &Model, v: &View, r: Rect) {
     if m.ai.mic != Mic::Off {
         return voice_bar(p, m, v, r);
     }
-    if let Some(media) = m.media() {
+    if let Some(media) = m.bar_media() {
         let art = Rect::new(r.x + 9.0, mid - 11.0, 22.0, 22.0);
         artwork(p, media, art, 11.0);
         p.text(Rect::new(r.x + 39.0, r.y, r.w - 39.0 - 40.0, r.h), media.title.clone(), Font::Strong, Align::Left, LABEL);
@@ -916,6 +1145,14 @@ fn bar(p: &mut Painter, m: &Model, v: &View, r: Rect) {
         }
         return;
     }
+    let r = match super::pixel::from_key(&m.settings.bar_art) {
+        Some(art) => {
+            let time = if m.reduce_motion { 0.0 } else { v.time };
+            super::pixel::draw(p, art, r.x + 10.0, mid - 11.0, time);
+            Rect::new(r.x + ART_WIDTH, r.y, r.w - ART_WIDTH, r.h)
+        }
+        None => r,
+    };
     if glancing(m) {
         return cards::glance(p, m, r);
     }
@@ -927,6 +1164,10 @@ fn bar(p: &mut Painter, m: &Model, v: &View, r: Rect) {
     };
     p.dot(r.x + 17.0, mid, 3.5, dot);
     p.text(Rect::new(r.x + 28.0, r.y, r.w - 70.0, r.h), primary, Font::Strong, Align::Left, LABEL);
+    if !m.shelf.is_empty() {
+        p.icon(right - 62.0, mid, '\u{E8B7}', Font::Icon, LABEL2);
+        p.text(Rect::new(right - 52.0, r.y, 14.0, r.h), m.shelf.len().to_string(), Font::Small, Align::Left, LABEL2);
+    }
     let fraction = m.session.as_ref().map_or_else(|| goal_fraction(m), |s| s.progress);
     p.arc(right - 24.0, mid + 5.0, 11.0, 180.0, 180.0, 2.5, SURFACE_HOVER);
     p.arc(right - 24.0, mid + 5.0, 11.0, 180.0, 180.0 * fraction, 2.5, AMBER);
@@ -934,6 +1175,10 @@ fn bar(p: &mut Painter, m: &Model, v: &View, r: Rect) {
 
 pub(super) fn goal_fraction(m: &Model) -> f32 {
     if m.goal_secs == 0 { 0.0 } else { (m.productive_secs as f32 / m.goal_secs as f32).clamp(0.0, 1.0) }
+}
+
+pub(super) fn picture(p: &mut Painter, thumb: &Arc<Thumb>, rect: Rect, radius: f32, cover: bool) {
+    p.scene.shapes.push(Shape::Picture { thumb: thumb.clone(), rect, radius, cover });
 }
 
 pub(super) fn artwork(p: &mut Painter, media: &MediaInfo, rect: Rect, radius: f32) {
@@ -970,7 +1215,7 @@ fn capsules(p: &mut Painter, m: &Model, v: &View, mut x: f32) -> Vec<Rect> {
     };
 
     // The timer gets its own capsule only when music has taken the bar.
-    if let (Some(s), Some(_)) = (&m.session, m.media()) {
+    if let (Some(s), Some(_)) = (&m.session, m.bar_media()) {
         let progress = s.progress;
         let color = if s.paused { LABEL2 } else { AMBER };
         capsule(p, &clock(s.remaining_secs), Hit::FocusCapsule, &|p, cx, cy| {
@@ -1194,11 +1439,12 @@ fn expanded(p: &mut Painter, m: &Model, v: &View, r: Rect) {
 
     // Hovering a control names it where today's total usually sits.
     let today = cards::hint(m, v).unwrap_or_else(|| format!("{} today", format_duration_short(m.tracked_secs)));
-    p.text(Rect::new(left + 18.0, top, 200.0, 18.0), today, Font::Small, Align::Left, LABEL2);
+    p.text(Rect::new(left + 18.0, top, 150.0, 18.0), today, Font::Small, Align::Left, LABEL2);
+    cards::pencil(p, right - 28.0, top + 9.0, false);
     let goal = format!("{}% of {}", m.goal_pct, format_duration_short(m.goal_secs));
     let goal_width = (p.measure)(&goal, Font::Small);
-    p.text(Rect::new(right - 18.0 - 120.0, top, 120.0, 18.0), goal, Font::Small, Align::Right, LABEL2);
-    let ring_x = right - 28.0 - goal_width;
+    p.text(Rect::new(right - 46.0 - 120.0, top, 120.0, 18.0), goal, Font::Small, Align::Right, LABEL2);
+    let ring_x = right - 56.0 - goal_width;
     p.arc(ring_x, top + 9.0, 5.5, 0.0, 360.0, 2.0, SURFACE_HOVER);
     p.arc(ring_x, top + 9.0, 5.5, -90.0, 360.0 * goal_fraction(m), 2.0, CREAM);
 
@@ -1401,6 +1647,7 @@ pub mod sample {
             goal_pct: 19,
             system: Arc::default(),
             clipboard: Arc::default(),
+            shelf: Arc::default(),
             weather: Arc::default(),
             events: Arc::default(),
             usage: Arc::default(),
@@ -1442,6 +1689,8 @@ pub mod sample {
             refused: false,
             draft: String::new(),
             typing: false,
+            pages: PageState::default(),
+            arranging: None,
         }
     }
 }
@@ -1468,7 +1717,7 @@ mod tests {
     #[test]
     fn controls_stay_inside_the_body_and_do_not_overlap() {
         let mut m = sample::model();
-        m.media = Some(MediaInfo { title: "Song".into(), artist: "Band".into(), playing: true, position_secs: 0, duration_secs: 0, art: None, art_id: 0 });
+        m.media = Some(MediaInfo { title: "Song".into(), artist: "Band".into(), playing: true, on_bar: true, position_secs: 0, duration_secs: 0, art: None, art_id: 0 });
         for strip in [Strip::None, Strip::Sound, Strip::More] {
             let mut v = sample::view(IslandPhase::Expanded);
             v.strip = strip;
@@ -1547,9 +1796,17 @@ mod tests {
 
     #[test]
     fn cards_go_round_and_keep_their_names() {
-        assert_eq!(Card::Timer.step(-1), Card::Size);
-        assert_eq!(Card::Size.step(1), Card::Timer);
-        assert_eq!(Card::Timer.step(2), Card::Controls);
+        let mut m = sample::model();
+        assert_eq!(m.step_card(Card::Timer, -1), Card::Size);
+        assert_eq!(m.step_card(Card::Size, 1), Card::Timer);
+        assert_eq!(m.step_card(Card::Timer, 2), Card::Clock);
+        // Only chosen cards are stepped through, and the home card is one of them.
+        m.settings.cards = vec!["music".into(), "weather".into(), "nonsense".into(), "music".into()];
+        assert_eq!(m.cards(), [Card::Music, Card::Weather]);
+        assert_eq!(m.step_card(Card::Weather, 1), Card::Music);
+        assert_eq!(m.step_card(Card::Timer, 1), Card::Music);
+        assert_eq!(m.step_card(Card::Timer, -1), Card::Weather);
+        assert_eq!(m.home_card(), Card::Music);
         for card in Card::ALL {
             assert_eq!(Card::from_key(card.key()), Some(card));
         }
@@ -1584,10 +1841,24 @@ mod tests {
         assert!(texts(&m).contains("24°"));
         // Copied text is counted, never shown.
         m.settings.home_card = "clipboard".into();
-        assert!(texts(&m).contains("3 copied texts") && !texts(&m).contains("cargo"));
+        assert!(texts(&m).contains("5 copied items") && !texts(&m).contains("cargo"));
         // Music and a running session still come first.
         m.media = menu::sample().media;
         assert!(texts(&m).contains("Midnight City"));
+        // My card as the home card puts its clock and weather in the bar.
+        m.media = None;
+        m.settings.home_card = "mine".into();
+        let bar = texts(&m);
+        assert!(bar.contains("24°") && bar.contains("2:15") && bar.contains("Fri"), "{bar}");
+        m.settings.my_card = vec!["music".into()];
+        assert!(!texts(&m).contains("24°"));
+        m.settings.home_card = "clipboard".into();
+        m.media = menu::sample().media;
+        // A stopped song gives the bar back, though the opened island still has it.
+        let song = m.media.as_mut().unwrap();
+        (song.playing, song.on_bar) = (false, false);
+        assert!(!texts(&m).contains("Midnight City") && texts(&m).contains("5 copied items"));
+        assert!(m.media().is_some());
         m.media = None;
         m.session = Some(ActiveSessionView {
             id: "s".into(), task: "t".into(), is_break: false, planned_secs: 1500, remaining_secs: 892,
@@ -1599,11 +1870,16 @@ mod tests {
     #[test]
     fn every_menu_page_keeps_its_controls_apart() {
         let m = menu::sample();
-        for page in [Page::Home, Page::Timer, Page::Music, Page::Calendar, Page::Clipboard, Page::Agents, Page::System] {
-            let mut v = sample::view(IslandPhase::Full);
-            v.page = page;
-            let size = body_size(&m, &v);
-            check(&build(&m, &v, size, &measure), size, &format!("{page:?}"));
+        for (page, _, _) in menu::PAGES {
+            for editing in [false, true] {
+                for model in [&m, &sample::model()] {
+                    let mut v = sample::view(IslandPhase::Full);
+                    v.page = page;
+                    v.pages.editing = editing;
+                    let size = body_size(model, &v);
+                    check(&build(model, &v, size, &measure), size, &format!("{page:?}"));
+                }
+            }
         }
     }
 
