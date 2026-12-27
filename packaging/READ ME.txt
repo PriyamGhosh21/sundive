@@ -1,5 +1,6 @@
 SUNDIVE
-A Dynamic Island for Windows: focus timer, time tracker, music and quick controls.
+A Dynamic Island for Windows: focus timer, time tracker, to-do list, meeting notes, music
+and quick controls.
 
 
 TO START
@@ -25,7 +26,7 @@ YOU NEED
 
 ONLY IF YOU WANT THESE
 
-Voice control
+Voice control, dictated to-dos and meeting mode
   A microphone, and:
   - Microsoft Visual C++ Redistributable:
     https://aka.ms/vs/17/release/vc_redist.x64.exe
@@ -39,6 +40,11 @@ A natural spoken voice (Windows voices work without this)
   https://huggingface.co/rhasspy/piper-voices/tree/v1.0.0/en
   in  %APPDATA%\Sundive\speech\voices
   Piper also needs the Visual C++ Redistributable above.
+
+Meeting mode also needs a model (see "Do it" below) to write the notes. It records your
+microphone and the PC's sound, so tell the others. While it records it also suggests answers
+to questions it hears, which sends what was heard to your model; switch "Answer questions"
+off to stop that.
 
 "Do it" (the computer carries out a task for you)
   One of these, chosen in Settings: Claude Code or the Antigravity CLI signed in,

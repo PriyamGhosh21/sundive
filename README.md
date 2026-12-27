@@ -95,8 +95,8 @@ flowchart TB
 | Private memory, idle | 13.4 MB | 0.1.0 release build, one reading on my own PC |
 | Total working set, idle | 102.4 MB | same reading, includes pages shared with other programs |
 | Child processes, idle | none | no web view is running until the dashboard or music player opens |
-| Download | 3.0 MB zip | `Sundive-0.2.0-win-x64.zip` |
-| Tests | 83 pass, 16 skipped by default | `cargo test` |
+| Download | 3.0 MB zip | `Sundive-0.3.0-win-x64.zip` |
+| Tests | 99 pass, 18 skipped by default | `cargo test` |
 
 ## 🚀 Getting Started
 
