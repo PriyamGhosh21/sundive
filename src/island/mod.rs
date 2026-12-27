@@ -7,7 +7,9 @@ mod clips;
 mod files;
 mod home;
 mod menu;
+mod meet;
 mod mine;
+mod todos;
 pub mod pixel;
 mod pointer;
 mod render;
@@ -60,6 +62,8 @@ const WHEEL_REST: Duration = Duration::from_millis(110);
 const ARM_AFTER: Duration = Duration::from_millis(700);
 /// How long the pointer rests on the closed bar before it opens.
 const PEEK_AFTER: Duration = Duration::from_millis(350);
+/// How long a meeting's answer stays dropped down, if not put away.
+const ANSWER_SECS: i64 = 90;
 const TUCK_AFTER: Duration = Duration::from_millis(700);
 /// How long the size card waits after the pointer leaves it.
 const RESIZE_GRACE: Duration = Duration::from_secs(3);
@@ -81,6 +85,9 @@ pub struct Live {
     pub ai: Arc<Talk>,
     /// The YouTube Music window exists, shown or not.
     pub player: bool,
+    pub meeting: Arc<crate::meeting::View>,
+    /// Lists the chosen model is reading now.
+    pub reading: usize,
 }
 
 /// What a held mouse button is doing.
@@ -200,6 +207,8 @@ pub struct Island {
     wheel: i32,
     wheel_at: Instant,
     sizing: Option<f32>,
+    /// The meeting answer that has been put away.
+    answer_closed: u32,
     /// When a resting pointer opens the island; off until it has left once after a close.
     peek_at: Option<Instant>,
     peek_ready: bool,
@@ -223,6 +232,9 @@ pub struct Island {
     prompting: bool,
     /// What is being typed is a song to search for.
     searching: bool,
+    /// A task half typed for the to-do list, and whether the keyboard is in its box.
+    note: String,
+    noting: bool,
 }
 
 impl Island {
@@ -265,6 +277,7 @@ impl Island {
             wheel: 0,
             wheel_at: Instant::now(),
             sizing: None,
+            answer_closed: 0,
             peek_at: None,
             peek_ready: true,
             revealed: false,
@@ -281,6 +294,8 @@ impl Island {
             draft: String::new(),
             prompting: false,
             searching: false,
+            note: String::new(),
+            noting: false,
         })
     }
 
@@ -520,7 +535,12 @@ impl Island {
         View {
             phase,
             strip: self.strip,
-            editing: self.editing.clone().filter(|_| active && !self.prompting && !self.searching && !self.finding),
+            editing: self.editing.clone().filter(|_| active && !self.prompting && !self.searching && !self.finding && !self.noting),
+            note: match &self.editing {
+                Some((text, _)) if self.noting => text.clone(),
+                _ => self.note.clone(),
+            },
+            noting: active && self.noting && self.editing.is_some(),
             query: self.editing.as_ref().filter(|_| active && self.searching).map(|(text, _)| text.clone()),
             draft: match &self.editing {
                 Some((text, _)) if self.prompting => text.clone(),
@@ -545,12 +565,18 @@ impl Island {
             card: self.card,
             slide: self.slide,
             sizing: self.sizing,
+            answer: (model.meeting.stage == crate::meeting::Stage::Recording)
+                .then(|| model.meeting.answers.last())
+                .flatten()
+                .filter(|a| a.id != self.answer_closed && model.now.timestamp() - a.at < ANSWER_SECS)
+                .cloned(),
             tucked: model.settings.auto_hide
                 && !mic
                 && phase == IslandPhase::Compact
                 && !self.revealed
                 && self.alert.is_none()
-                && self.asks.is_empty(),
+                && self.asks.is_empty()
+                && model.meeting.stage == crate::meeting::Stage::Idle,
             ask: self.asks.first().cloned(),
             ask_step: self.ask_step,
             chosen: self.chosen.clone(),
@@ -588,8 +614,40 @@ impl Island {
         self.previewed = Some(config);
     }
 
-    /// Draws every window at its current animation step and schedules the next one.
+    /// Whether what the island shows is not for the others in a call.
+    fn private(&self) -> bool {
+        let Some(m) = &self.model else { return false };
+        m.settings.hide_from_capture
+            || m.meeting.stage != crate::meeting::Stage::Idle
+            || (m.phase == IslandPhase::Full && self.page == Page::Meeting)
+            || (m.phase == IslandPhase::Expanded && self.card == Card::Meeting)
+            // The card that names a meeting's notes.
+            || self.alert.as_ref().is_some_and(|a| a.0.open == Open::Meeting)
+    }
+
+    /// Draws, then sees that the windows are out of screen shares while they should be.
     fn render(&mut self) {
+        let hide = self.private();
+        // Before drawing for a window already there, after it for one just made.
+        self.conceal(hide);
+        self.draw_windows();
+        self.conceal(hide);
+    }
+
+    fn conceal(&self, hide: bool) {
+        for w in &self.windows {
+            win::hide_from_capture(w.hwnd, hide);
+            if let Some(backdrop) = w.backdrop {
+                win::hide_from_capture(backdrop, hide);
+            }
+        }
+        for bar in &self.bars {
+            bar.hide_from_capture(hide);
+        }
+    }
+
+    /// Draws every window at its current animation step and schedules the next one.
+    fn draw_windows(&mut self) {
         let Some(model) = self.model.clone() else { return };
         self.place_bars(&model);
         self.draw_previews(&model);
@@ -605,7 +663,9 @@ impl Island {
             let target = body_size(&model, &view);
             let w = &mut self.windows[i];
             // A waiting agent shows even over a full-screen app.
-            if fullscreen_monitor == Some(w.monitor.handle) && self.asks.is_empty() && model.ai.mic == Mic::Off {
+            // Calls are often full screen; the recording stays in sight through them.
+            let recording = model.meeting.stage != crate::meeting::Stage::Idle;
+            if fullscreen_monitor == Some(w.monitor.handle) && self.asks.is_empty() && model.ai.mic == Mic::Off && !recording {
                 if w.visible {
                     win::show(w.hwnd, false);
                     if let Some(backdrop) = w.backdrop {
@@ -628,9 +688,9 @@ impl Island {
             }
             w.stepped = Instant::now();
             let showing = format!(
-                "{:?} {:?} {} {:?} {} {:?} {}",
+                "{:?} {:?} {} {:?} {} {:?} {} {:?}",
                 view.phase, view.page, view.tucked, view.ask.as_ref().map(|a| a.id), view.alert.is_some(),
-                view.agent, model.ai.mic != Mic::Off,
+                view.agent, model.ai.mic != Mic::Off, view.answer.as_ref().map(|a| a.id),
             );
             if w.showing != showing {
                 (w.showing, w.since) = (showing, Instant::now());
@@ -761,7 +821,10 @@ impl Island {
             self.render();
         }
         if self.alert.as_ref().is_some_and(|a| now >= a.1) {
-            if self.windows.iter().any(|w| w.hover == Some(Hit::Alert)) {
+            // A reminder waits for an open island to close, where its card can be seen.
+            let unseen = self.phase() != IslandPhase::Compact
+                && self.alert.as_ref().is_some_and(|a| a.0.open == Open::Todos);
+            if unseen || self.windows.iter().any(|w| w.hover == Some(Hit::Alert)) {
                 if let Some(alert) = &mut self.alert {
                     alert.1 = now + ALERT_HOLD;
                 }
@@ -878,6 +941,26 @@ impl Island {
         }
     }
 
+    /// Takes the keyboard for the to-do box.
+    fn begin_note(&mut self) {
+        self.editing = Some((std::mem::take(&mut self.note), false));
+        self.noting = true;
+        if let Some(w) = self.windows.iter().find(|w| w.hwnd.0 as isize == self.active) {
+            self.previous_foreground.get_or_insert_with(win::foreground);
+            win::set_keyboard(w.hwnd, true);
+        }
+    }
+
+    /// Takes what is in the to-do box to be added, leaving the box ready for the next.
+    fn submit_note(&mut self) -> Option<UiMessage> {
+        let text = match &mut self.editing {
+            Some((text, _)) if self.noting => std::mem::take(text),
+            _ => std::mem::take(&mut self.note),
+        };
+        let text = text.trim().to_string();
+        (!text.is_empty()).then(|| UiMessage::AddTodo { text })
+    }
+
     /// Takes the keyboard for the clipboard search box.
     fn begin_find(&mut self) {
         self.editing = Some((std::mem::take(&mut self.pages.search), false));
@@ -921,6 +1004,11 @@ impl Island {
         // The clipboard stays filtered by what was typed, unless it was dismissed.
         if std::mem::take(&mut self.finding) {
             self.pages.search = if save { task } else { String::new() };
+            return None;
+        }
+        // A half-typed task is kept, unless it was dismissed.
+        if std::mem::take(&mut self.noting) {
+            self.note = if save { task } else { String::new() };
             return None;
         }
         // A search is only sent by pressing Enter.
@@ -1012,7 +1100,7 @@ impl Island {
                 let (lx, ly) = (w.origin_x + x as f32 / w.scale, y as f32 / w.scale);
                 if let Some(hit) = w.scene.hit(lx, ly).map(|(_, h)| h.clone()) {
                     self.windows[index].pressed = Some(hit.clone());
-                    if !matches!(hit, Hit::Task | Hit::AiInput | Hit::AiSend | Hit::MusicSearch | Hit::ClipSearch) {
+                    if !matches!(hit, Hit::Task | Hit::AiInput | Hit::AiSend | Hit::MusicSearch | Hit::ClipSearch | Hit::TodoInput | Hit::TodoAdd) {
                         out.extend(self.end_edit(true));
                     }
                     match hit {
@@ -1079,6 +1167,8 @@ impl Island {
                             match self.page {
                                 Page::Clipboard => self.scroll_clips(steps),
                                 Page::Files => self.scroll_files(steps),
+                                Page::Todo => self.scroll_todos(steps),
+                                Page::Meeting => self.scroll_meeting(steps),
                                 _ => {}
                             }
                         }
@@ -1165,6 +1255,27 @@ impl Island {
         let most = files::places(model).saturating_sub(files::SHOWN);
         self.pages.file_scroll = (self.pages.file_scroll.min(most) as i32 + steps).clamp(0, most as i32) as usize;
         self.pages.file_copied = None;
+    }
+
+    fn scroll_meeting(&mut self, steps: i32) {
+        // The page stops at the last line; this only keeps the count from running away.
+        let Some(meeting) = self.model.as_ref().map(|m| &m.meeting) else { return };
+        let lines = |text: &String| 1 + text.len() / 80;
+        let most = if meeting.stage == crate::meeting::Stage::Recording {
+            meeting.answers.iter().map(|a| lines(&a.question) + lines(&a.answer) + 1).sum()
+        } else {
+            let Some(notes) = &meeting.notes else { return };
+            let items = [&notes.summary, &notes.findings, &notes.decisions, &notes.actions];
+            items.iter().map(|list| list.iter().map(lines).sum::<usize>() + 1).sum::<usize>()
+        };
+        self.pages.meeting_scroll = (self.pages.meeting_scroll.min(most) as i32 + steps).clamp(0, most as i32) as usize;
+    }
+
+    fn scroll_todos(&mut self, steps: i32) {
+        let Some(model) = &self.model else { return };
+        // Two columns, so a step moves a task in each.
+        let most = model.todos.len().saturating_sub(todos::PAGE_ROWS).div_ceil(2) * 2;
+        self.pages.todo_scroll = (self.pages.todo_scroll.min(most) as i32 + steps * 2).clamp(0, most as i32) as usize;
     }
 
     /// `from` is 1 when the card comes up from below and -1 from above.
@@ -1373,6 +1484,14 @@ impl Island {
                         phase(IslandPhase::Full)
                     }
                     Open::App(app_id) => Some(UiMessage::OpenApp { app_id: app_id.clone() }),
+                    Open::Todos => {
+                        self.page = Page::Todo;
+                        phase(IslandPhase::Full)
+                    }
+                    Open::Meeting => {
+                        self.page = Page::Meeting;
+                        phase(IslandPhase::Full)
+                    }
                 }
             }
             Hit::Preset(minutes) => {
@@ -1411,6 +1530,59 @@ impl Island {
             Hit::AiVoice => self.real_input.then_some(UiMessage::Voice),
             Hit::AiStop => Some(UiMessage::StopAi),
             Hit::AiClear => Some(UiMessage::ClearAi),
+            Hit::TodoAi => set("todo_ai", (!model.settings.todo_ai).into()),
+            // Recording takes the user's own hand, as listening does.
+            Hit::MeetingStart => {
+                self.pages.meeting_scroll = 0;
+                self.real_input.then_some(UiMessage::MeetingStart)
+            }
+            Hit::MeetingStop => Some(UiMessage::MeetingStop),
+            Hit::MeetingAnswers => set("meeting_answers", (!model.settings.meeting_answers).into()),
+            Hit::AnswerClose => {
+                self.answer_closed = model.meeting.answers.last().map_or(0, |a| a.id);
+                self.render();
+                None
+            }
+            Hit::MeetingActions => Some(UiMessage::MeetingActions),
+            Hit::MeetingCopy => {
+                let notes = model.meeting.notes.as_ref()?;
+                clipboard::set_text(owner()?, &crate::meeting::written(notes));
+                None
+            }
+            Hit::MeetingFolder => {
+                let file = model.meeting.notes.as_ref()?.folder.join("notes.md");
+                crate::windows_shell::show_in_folder(&file.to_string_lossy());
+                None
+            }
+            Hit::MeetingScroll(steps) => {
+                self.scroll_meeting(steps);
+                None
+            }
+            Hit::TodoInput => {
+                if self.noting {
+                    return None;
+                }
+                let task = self.end_edit(true);
+                self.begin_note();
+                task
+            }
+            Hit::TodoAdd => self.submit_note(),
+            // Listening takes the user's own hand.
+            Hit::TodoMic => self.real_input.then_some(UiMessage::DictateTodo),
+            Hit::TodoToggle(id) => Some(UiMessage::ToggleTodo { id }),
+            Hit::TodoRemove(id) => Some(UiMessage::RemoveTodo { id }),
+            Hit::TodoClear => {
+                self.pages.todo_scroll = 0;
+                Some(UiMessage::ClearDoneTodos)
+            }
+            Hit::TodoScroll(steps) => {
+                self.scroll_todos(steps);
+                None
+            }
+            Hit::TodoAll => {
+                (self.page, self.pages.todo_scroll) = (Page::Todo, 0);
+                if model.phase == IslandPhase::Full { None } else { phase(IslandPhase::Full) }
+            }
             Hit::Task => {
                 if self.editing.is_none() {
                     self.begin_edit();
@@ -1666,6 +1838,13 @@ impl Island {
                     let chat = self.model.as_ref().is_some_and(|m| !m.settings.ai_command.is_empty());
                     return if chat || !self.real_input { self.submit_prompt() } else { self.submit_task() };
                 }
+                // The box stays open, so the next task can be typed straight away.
+                ENTER if self.noting => {
+                    if text.trim().is_empty() {
+                        return self.end_edit(false);
+                    }
+                    return self.submit_note();
+                }
                 ENTER if self.searching => {
                     let query = text.trim().to_string();
                     let _ = self.end_edit(false);
@@ -1743,7 +1922,7 @@ impl Island {
     }
 
     fn type_char(&mut self, unit: u16) {
-        let most = if self.prompting { 500 } else if self.searching { 80 } else if self.finding { 60 } else { 48 };
+        let most = if self.prompting { 500 } else if self.noting { 300 } else if self.searching { 80 } else if self.finding { 60 } else { 48 };
         if self.finding {
             self.pages.clip_scroll = 0;
         }

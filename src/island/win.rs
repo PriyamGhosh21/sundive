@@ -29,7 +29,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_EXSTYLE, GWLP_USERDATA, GetCursorPos, GetForegroundWindow,
+    CreateWindowExW, DefWindowProcW, GetWindowDisplayAffinity, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, DestroyWindow, GWL_EXSTYLE, GWLP_USERDATA, GetCursorPos, GetForegroundWindow,
     GetWindowLongPtrW, HWND_TOPMOST, PostMessageW, IDC_ARROW, IDC_HAND, LoadCursorW, MA_NOACTIVATE, RegisterClassExW, SW_HIDE,
     SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetCursor, SetForegroundWindow, SetWindowLongPtrW,
     SetWindowPos, ShowWindow, WM_CAPTURECHANGED, WM_CHAR, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN,
@@ -363,6 +363,10 @@ impl Bar {
         }
     }
 
+    pub fn hide_from_capture(&self, hide: bool) {
+        hide_from_capture(self.hwnd, hide);
+    }
+
     /// Keeps the strip directly under the island.
     pub fn put_below(&self, island: HWND) {
         put_below(self.hwnd, island);
@@ -435,6 +439,19 @@ pub fn set_hand_cursor(hwnd: HWND, hand: bool) {
         if let Ok(cursor) = LoadCursorW(None, if hand { IDC_HAND } else { IDC_ARROW }) {
             SetCursor(Some(cursor));
         }
+    }
+}
+
+/// Leaves a window out of screen shares, recordings and screenshots, or puts it back. It
+/// stays on the user's own screen either way.
+pub fn hide_from_capture(hwnd: HWND, hide: bool) {
+    let want = if hide { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+    unsafe {
+        let mut now = 0;
+        if GetWindowDisplayAffinity(hwnd, &mut now).is_ok() && now == want.0 {
+            return;
+        }
+        let _ = SetWindowDisplayAffinity(hwnd, want);
     }
 }
 

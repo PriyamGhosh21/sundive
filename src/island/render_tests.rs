@@ -62,6 +62,60 @@ fn png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     out
 }
 
+/// A list made the way the app makes one, with the first `count` of these, the last one done.
+fn todos(now: chrono::NaiveDateTime, count: usize) -> Arc<Vec<crate::todo::Todo>> {
+    let said = [
+        "Join the meeting at 5", "Build a new app at 6", "Buy milk and eggs", "Call Sam about the launch tomorrow at 10",
+        "Water the plants", "Pay rent on Monday", "Stretch at 1pm today", "Reply to the design review notes from the whole team",
+        "Book the flights",
+    ];
+    let mut list = Vec::new();
+    for line in said.iter().take(count) {
+        crate::todo::add(&mut list, line, now);
+    }
+    crate::todo::toggle(&mut list, count as u64);
+    Arc::new(list)
+}
+
+/// A meeting as it looks while under way, or with the notes it left.
+fn meeting(stage: crate::meeting::Stage, now: i64) -> Arc<crate::meeting::View> {
+    let lines = |all: &[&str]| all.iter().map(|s| s.to_string()).collect();
+    let notes = crate::meeting::Notes {
+        title: "Launch planning".into(),
+        summary: lines(&["The team agreed to ship on Friday and to hold the pricing page until the numbers are checked."]),
+        findings: lines(&["Sign-up drops at the card step", "Most visitors arrive on a phone, and the demo video is slow to load there"]),
+        decisions: lines(&["Ship on Friday", "Keep one price for now"]),
+        actions: lines(&["Sam: fix the sign-up form by Wednesday", "Priya: compress the demo video"]),
+        folder: Default::default(),
+    };
+    let recording = stage != crate::meeting::Stage::Idle;
+    Arc::new(crate::meeting::View {
+        stage,
+        began: now - 754,
+        heard: "so if we move the launch to Friday, the video has to be done by then".into(),
+        problem: String::new(),
+        notes: (!recording).then(|| Arc::new(notes)),
+        answers: Vec::new(),
+        thinking: false,
+    })
+}
+
+fn answer(id: u32) -> Arc<crate::meeting::Answer> {
+    Arc::new(crate::meeting::Answer {
+        id,
+        question: "Can we still ship on Friday if the sign-up form is not fixed?".into(),
+        answer: "Yes, if the form is the only open item. Ship the rest on Friday and keep the old sign-up until Sam's fix is in, then switch it over on Monday.".into(),
+        at: 0,
+    })
+}
+
+/// A recording with something asked and answered.
+fn asked(now: i64) -> Arc<crate::meeting::View> {
+    let mut view = meeting(crate::meeting::Stage::Recording, now);
+    Arc::make_mut(&mut view).answers = vec![answer(1), answer(2)];
+    view
+}
+
 fn agent(name: &str, state: AgentState, label: &str, detail: &str) -> AgentCapsule {
     AgentCapsule {
         id: name.to_ascii_lowercase(), name: name.into(), project: String::new(), state,
@@ -103,7 +157,7 @@ fn every_state_draws() {
     ];
 
     type Setup = fn(&mut super::Model, &mut super::scene::View);
-    let states: [(&str, IslandPhase, Setup); 70] = [
+    let states: [(&str, IslandPhase, Setup); 93] = [
         ("semi_clock", IslandPhase::Expanded, |m, v| {
             *m = super::menu::sample();
             m.media = None;
@@ -350,6 +404,128 @@ fn every_state_draws() {
             m.settings.home_card = "mine".into();
             m.settings.bar_art = "crab".into();
         }),
+        ("semi_todo", IslandPhase::Expanded, |m, v| {
+            *m = super::menu::sample();
+            m.media = None;
+            m.agents.clear();
+            m.todos = todos(m.now.naive_local(), 4);
+            v.card = Card::Todo;
+        }),
+        ("semi_todo_empty", IslandPhase::Expanded, |m, v| {
+            *m = super::menu::sample();
+            m.media = None;
+            m.agents.clear();
+            v.card = Card::Todo;
+        }),
+        ("semi_todo_listening", IslandPhase::Expanded, |m, v| {
+            *m = super::menu::sample();
+            m.media = None;
+            m.agents.clear();
+            m.ai = Arc::new(crate::assistant::Talk { mic: crate::assistant::Mic::Listening, dictating: true, level: 60, ..Default::default() });
+            v.card = Card::Todo;
+        }),
+        ("menu_todo", IslandPhase::Full, |m, v| {
+            *m = super::menu::sample();
+            m.todos = todos(m.now.naive_local(), 9);
+            v.page = Page::Todo;
+            v.noting = true;
+            v.note = "Send the invoice to Sam by 4".into();
+        }),
+        ("menu_todo_listening", IslandPhase::Full, |m, v| {
+            *m = super::menu::sample();
+            m.ai = Arc::new(crate::assistant::Talk { mic: crate::assistant::Mic::Listening, dictating: true, level: 60, ..Default::default() });
+            v.page = Page::Todo;
+        }),
+        ("menu_todo_empty", IslandPhase::Full, |m, v| {
+            *m = super::menu::sample();
+            v.page = Page::Todo;
+        }),
+        ("menu_home_todo", IslandPhase::Full, |m, _| {
+            *m = super::menu::sample();
+            m.todos = todos(m.now.naive_local(), 4);
+            m.settings.home_widgets = ["todo", "weather", "clock", "music", "files"].map(String::from).to_vec();
+        }),
+        ("semi_mine_todo", IslandPhase::Expanded, |m, v| {
+            *m = super::menu::sample();
+            m.media = None;
+            m.agents.clear();
+            m.todos = todos(m.now.naive_local(), 4);
+            m.settings.my_card = ["clock", "weather", "todo"].map(String::from).to_vec();
+            v.card = Card::Mine;
+        }),
+        ("compact_todo", IslandPhase::Compact, |m, _| {
+            *m = super::menu::sample();
+            m.media = None;
+            m.agents.clear();
+            m.todos = todos(m.now.naive_local(), 4);
+            m.settings.home_card = "todo".into();
+        }),
+        ("semi_meeting", IslandPhase::Expanded, |m, v| {
+            *m = super::menu::sample();
+            m.media = None;
+            m.agents.clear();
+            v.card = Card::Meeting;
+        }),
+        ("semi_meeting_recording", IslandPhase::Expanded, |m, v| {
+            *m = super::menu::sample();
+            m.media = None;
+            m.agents.clear();
+            m.meeting = meeting(crate::meeting::Stage::Recording, m.now.timestamp());
+            v.card = Card::Meeting;
+        }),
+        ("semi_meeting_notes", IslandPhase::Expanded, |m, v| {
+            *m = super::menu::sample();
+            m.media = None;
+            m.agents.clear();
+            m.meeting = meeting(crate::meeting::Stage::Idle, 0);
+            v.card = Card::Meeting;
+        }),
+        ("menu_meeting", IslandPhase::Full, |m, v| {
+            *m = super::menu::sample();
+            v.page = Page::Meeting;
+        }),
+        ("menu_meeting_notes", IslandPhase::Full, |m, v| {
+            *m = super::menu::sample();
+            m.meeting = meeting(crate::meeting::Stage::Idle, 0);
+            v.page = Page::Meeting;
+        }),
+        ("menu_meeting_summarising", IslandPhase::Full, |m, v| {
+            *m = super::menu::sample();
+            m.meeting = meeting(crate::meeting::Stage::Summarising, 0);
+            v.page = Page::Meeting;
+        }),
+        ("compact_meeting", IslandPhase::Compact, |m, _| {
+            *m = super::menu::sample();
+            m.meeting = meeting(crate::meeting::Stage::Recording, m.now.timestamp());
+        }),
+        ("compact_answer", IslandPhase::Compact, |m, v| {
+            m.meeting = asked(m.now.timestamp());
+            v.answer = Some(answer(2));
+        }),
+        ("semi_meeting_answer", IslandPhase::Expanded, |m, v| {
+            v.card = Card::Meeting;
+            m.meeting = asked(m.now.timestamp());
+        }),
+        ("menu_meeting_answers", IslandPhase::Full, |m, v| {
+            v.page = Page::Meeting;
+            m.meeting = asked(m.now.timestamp());
+        }),
+        ("menu_meeting_listening", IslandPhase::Full, |m, v| {
+            v.page = Page::Meeting;
+            m.meeting = meeting(crate::meeting::Stage::Recording, m.now.timestamp());
+        }),
+        ("menu_todo_ai", IslandPhase::Full, |m, v| {
+            *m = super::menu::sample();
+            m.todos = todos(m.now.naive_local(), 4);
+            m.settings.todo_ai = true;
+            m.reading = 1;
+            v.page = Page::Todo;
+        }),
+        ("card_reminder", IslandPhase::Compact, |_, v| v.alert = Some(Arc::new(alerts::reminder(&["Join the meeting".into()])))),
+        ("card_added", IslandPhase::Compact, |_, v| {
+            let lines = ["Join the meeting · 5:00 PM".to_string(), "Build a new app · 6:00 PM".to_string()];
+            v.alert = Some(Arc::new(alerts::todos_added(&lines)));
+        }),
         ("card_usage", IslandPhase::Compact, |_, v| {
             let w = UsageWindow { label: "5-hour".into(), percent: 82, resets_at: None };
             v.alert = alerts::usage_crossing("Claude", None, &w).map(Arc::new);
@@ -576,4 +752,147 @@ fn probe_glass() {
     for hwnd in [front, backdrop, behind] {
         win::destroy(hwnd);
     }
+}
+
+/// The pixel at `x`, `y` of the primary screen as desktop duplication hands it out, which is how
+/// screen-sharing apps take a whole screen.
+fn duplicated(x: u32, y: u32) -> u32 {
+    use windows::Win32::Foundation::HMODULE;
+    use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
+    use windows::Win32::Graphics::Direct3D11::{
+        D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION,
+        D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, D3D11CreateDevice, ID3D11Texture2D,
+    };
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_OUTDUPL_FRAME_INFO, IDXGIFactory1, IDXGIOutput1};
+    use windows::core::Interface;
+
+    // SAFETY: each object outlives its use, and the mapped rows are read within their size.
+    unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1().unwrap();
+        let (adapter, output) = (0..)
+            .map_while(|a| factory.EnumAdapters1(a).ok())
+            .find_map(|adapter| {
+                let output = (0..).map_while(|o| adapter.EnumOutputs(o).ok()).find(|output| {
+                    let at = output.GetDesc().unwrap().DesktopCoordinates;
+                    (at.left, at.top) == (0, 0)
+                })?;
+                Some((adapter, output))
+            })
+            .expect("a primary screen");
+        let (mut device, mut context) = (None, None);
+        D3D11CreateDevice(
+            &adapter,
+            D3D_DRIVER_TYPE_UNKNOWN,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut context),
+        )
+        .unwrap();
+        let (device, context) = (device.unwrap(), context.unwrap());
+        let duplication = output.cast::<IDXGIOutput1>().unwrap().DuplicateOutput(&device).unwrap();
+        // A frame that only moves the pointer carries no picture, so wait for one that does.
+        let frame: ID3D11Texture2D = (0..40)
+            .find_map(|_| {
+                let (mut info, mut resource) = (DXGI_OUTDUPL_FRAME_INFO::default(), None);
+                duplication.AcquireNextFrame(100, &mut info, &mut resource).ok()?;
+                if info.LastPresentTime == 0 {
+                    duplication.ReleaseFrame().unwrap();
+                    return None;
+                }
+                resource.unwrap().cast().ok()
+            })
+            .expect("a frame of the screen");
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        frame.GetDesc(&mut desc);
+        (desc.Usage, desc.BindFlags, desc.MiscFlags) = (D3D11_USAGE_STAGING, 0, 0);
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+        let mut copy = None;
+        device.CreateTexture2D(&desc, None, Some(&mut copy)).unwrap();
+        let copy = copy.unwrap();
+        context.CopyResource(&copy, &frame);
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        context.Map(&copy, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).unwrap();
+        let at = mapped.pData.cast::<u8>().add((y * mapped.RowPitch + x * 4) as usize);
+        let pixel = at.cast::<u32>().read_unaligned() & 0x00ff_ffff;
+        context.Unmap(&copy, 0);
+        duplication.ReleaseFrame().unwrap();
+        pixel
+    }
+}
+
+/// Puts a real island window on screen and reads the screen back, hidden and not.
+#[test]
+#[ignore = "shows a window and reads the screen"]
+fn a_hidden_window_is_not_in_a_screen_capture() {
+    use windows::Win32::Foundation::{COLORREF, POINT, SIZE};
+    use windows::Win32::Graphics::Gdi::{
+        BitBlt, CAPTUREBLT, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetPixel, ROP_CODE,
+        ReleaseDC, SRCCOPY, SelectObject,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW};
+
+    let wait = || {
+        for _ in 0..40 {
+            let mut message = MSG::default();
+            // SAFETY: the message is written and read on this thread.
+            unsafe {
+                while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&message);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    // The colour a screen capture finds in the middle of the window.
+    let captured = || -> COLORREF {
+        // SAFETY: every object made here is released before returning.
+        unsafe {
+            let screen = GetDC(None);
+            let memory = CreateCompatibleDC(Some(screen));
+            let bitmap = CreateCompatibleBitmap(screen, 1, 1);
+            let old = SelectObject(memory, bitmap.into());
+            BitBlt(memory, 0, 0, 1, 1, Some(screen), 250, 150, ROP_CODE(SRCCOPY.0 | CAPTUREBLT.0)).unwrap();
+            let colour = GetPixel(memory, 0, 0);
+            SelectObject(memory, old);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(memory);
+            ReleaseDC(None, screen);
+            colour
+        }
+    };
+
+    // So that the window's place and the screen's pixels are counted alike.
+    // SAFETY: only this test's process, and only when it is run by name.
+    let _ = unsafe {
+        windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
+    };
+    let mut renderer = Renderer::new().unwrap();
+    let hwnd = super::win::create_window().unwrap();
+    let mut scene = super::scene::Scene::default();
+    let magenta = super::scene::Color(1.0, 0.0, 1.0, 1.0);
+    scene.shapes.push(super::scene::Shape::Fill { rect: super::scene::Rect::new(0.0, 0.0, 300.0, 100.0), radius: 0.0, color: magenta });
+    renderer.present(hwnd, &scene, 0.0, 1.0, POINT { x: 100, y: 100 }, SIZE { cx: 300, cy: 100 }).unwrap();
+    super::win::show(hwnd, true);
+    wait();
+    let magenta = COLORREF(0x00ff_00ff);
+    assert_eq!(captured(), magenta, "the window should be in a capture before it is hidden");
+    assert_eq!(duplicated(250, 150), 0x00ff_00ff, "the window should be in a shared screen before it is hidden");
+    super::win::hide_from_capture(hwnd, true);
+    wait();
+    assert_ne!(captured(), magenta, "a hidden window was captured");
+    assert_ne!(duplicated(250, 150), 0x00ff_00ff, "a hidden window was in the shared screen");
+    // Hidden windows stay hidden when drawn again.
+    renderer.present(hwnd, &scene, 0.0, 1.0, POINT { x: 100, y: 100 }, SIZE { cx: 300, cy: 100 }).unwrap();
+    wait();
+    assert_ne!(captured(), magenta, "drawing again brought it back into captures");
+    assert_ne!(duplicated(250, 150), 0x00ff_00ff, "drawing again brought it back into the shared screen");
+    super::win::hide_from_capture(hwnd, false);
+    wait();
+    assert_eq!(captured(), magenta, "the window should be captured again");
+    assert_eq!(duplicated(250, 150), 0x00ff_00ff, "the window should be in the shared screen again");
+    super::win::destroy(hwnd);
 }

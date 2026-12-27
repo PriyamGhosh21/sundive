@@ -19,9 +19,9 @@
 
 <div align="center">
 
-| **13 MB** | **3.0 MB** | **0** | **83** |
+| **13 MB** | **3.0 MB** | **0** | **99** |
 |:---:|:---:|:---:|:---:|
-| private memory, idle<br><sub>102 MB working set</sub> | download<br><sub>unzip and run</sub> | web views while idle<br><sub>the island is Direct2D</sub> | tests passing<br><sub>16 more are skipped by default</sub> |
+| private memory, idle<br><sub>102 MB working set</sub> | download<br><sub>unzip and run</sub> | web views while idle<br><sub>the island is Direct2D</sub> | tests passing<br><sub>18 more are skipped by default</sub> |
 
 </div>
 
@@ -47,6 +47,8 @@ Small jobs on a PC take many clicks: work out a number, open mail, type it in, s
 - **Bring your own model:** your Claude or Antigravity login, Ollama on your PC, NVIDIA NIM, or an API key.
 - **You stay in charge:** any click or key press stops it, and steps marked as sending, buying, deleting or publishing wait for your **Allow**. A model can miss one, so watch it work.
 - **Coding agents:** Claude Code and Codex sessions each get a capsule. Allow or deny their permission prompts from the island.
+- **To-do list:** type a task, or press the mic on the To-do card and say several ("join the meeting at 5, then build the app at 6"). Each becomes its own task with its time, and you are reminded when it comes due. The words are split by rules on your PC; tick **AI** to have your chosen model read them instead, for trickier sentences. Dictating needs the [voice setup](#saying-the-task), and voice and rules are English only.
+- **Meeting mode:** records your microphone and the PC's sound, writes it down on your PC, then your model gives a summary, key findings, decisions and action items. Turn on **Answer questions** and it also suggests an answer in the island when someone asks one. The audio is not kept; the transcript and notes are saved in Sundive's data folder. The island is left out of screen shares and recordings while this is going on. Tell the others you are recording: many places require it.
 - **Focus timer:** drag the sun to set 1 to 180 minutes. The closed island keeps counting.
 
 [How to set it up](#screen-control-do-it) · [What is sent and what is kept off limits](#safety)

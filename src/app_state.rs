@@ -7,7 +7,7 @@ use crate::categorize::ClassifiedActivity;
 use crate::model::{
     ActiveSessionView, ActivityBlock, AgentState, Category, CompleteView, FocusSession,
     IslandMode, IslandPhase, NoiseKind, NudgeView, PersistedData, PlannedBlock, SiteRule,
-    SiteRuleAction, SystemA11y, UiSnapshot, format_local_hm,
+    SCALES, SiteRuleAction, SystemA11y, UiSnapshot, format_local_hm,
 };
 use crate::island::Model as IslandModel;
 use crate::island::Live;
@@ -38,6 +38,8 @@ pub struct AppState {
     pub active_nudge: Option<NudgeView>,
     pub last_complete: Option<CompleteView>,
     pub agents: AgentBoard,
+    /// Tasks that have come due and have not yet been shown.
+    pub reminders: Vec<String>,
     pub current_activity: String,
     pub current_category: Category,
     pub current_rule_action: SiteRuleAction,
@@ -67,6 +69,7 @@ impl AppState {
             a11y: SystemA11y::default(),
             toast: None,
             toast_expires_ts: 0,
+            reminders: Vec::new(),
             dirty_save: false,
             last_save_ts: now,
             session_seq: 1,
@@ -259,6 +262,14 @@ impl AppState {
         }
 
         changed |= self.agents.expire(now);
+
+        let due = crate::todo::due_now(&mut self.data.todos, now);
+        if !due.is_empty() {
+            self.reminders.extend(due.into_iter().map(|t| t.text));
+            self.dirty_save = true;
+            self.save_if_needed(true);
+            changed = true;
+        }
 
         let mut finish_now = false;
         let nudge_enabled = self.data.settings.nudge_enabled;
@@ -456,8 +467,8 @@ impl AppState {
                     s.display = v.chars().take(64).collect();
                 }
             }
-            "notch_scale" => s.notch_scale = fraction.map_or(s.notch_scale, |v| v.clamp(0.8, 1.6)),
-            "pill_scale" => s.pill_scale = fraction.map_or(s.pill_scale, |v| v.clamp(0.8, 1.6)),
+            "notch_scale" => s.notch_scale = fraction.map_or(s.notch_scale, |v| v.clamp(SCALES.0, SCALES.1)),
+            "pill_scale" => s.pill_scale = fraction.map_or(s.pill_scale, |v| v.clamp(SCALES.0, SCALES.1)),
             "notch_width" => s.notch_width = number.map_or(s.notch_width, |v| (v as u32).clamp(140, 360)),
             "pill_width" => s.pill_width = number.map_or(s.pill_width, |v| (v as u32).clamp(140, 360)),
             "notch_opacity" => s.notch_opacity = fraction.map_or(s.notch_opacity, |v| v.clamp(0.35, 1.0)),
@@ -477,6 +488,9 @@ impl AppState {
             "show_agents" => s.show_agents = flag.unwrap_or(s.show_agents),
             "detect_builds" => s.detect_builds = flag.unwrap_or(s.detect_builds),
             "clipboard_history" => s.clipboard_history = flag.unwrap_or(s.clipboard_history),
+            "todo_ai" => s.todo_ai = flag.unwrap_or(s.todo_ai),
+            "meeting_answers" => s.meeting_answers = flag.unwrap_or(s.meeting_answers),
+            "hide_from_capture" => s.hide_from_capture = flag.unwrap_or(s.hide_from_capture),
             "voice_replies" => s.voice_replies = flag.unwrap_or(s.voice_replies),
             "voice" => {
                 if let Some(id) = value.as_str() {
@@ -567,9 +581,19 @@ impl AppState {
             }
             _ => return,
         }
-        // Sliders send many updates, so the file is written by the throttled save.
+        // Sliders send many updates, so the file is written by the throttled save. A size is
+        // sent once, when the slider is let go, and is written at once so that nothing that
+        // ends the app can lose it.
         self.dirty_save = true;
-        self.save_if_needed(false);
+        self.save_if_needed(key.ends_with("_scale") || key.ends_with("_reset"));
+    }
+
+    /// Changes the to-do list and saves it.
+    pub fn change_todos<T>(&mut self, change: impl FnOnce(&mut Vec<crate::todo::Todo>) -> T) -> T {
+        let out = change(&mut self.data.todos);
+        self.dirty_save = true;
+        self.save_if_needed(true);
+        out
     }
 
     /// Puts files on the shelf, takes one off, or empties it.
@@ -617,6 +641,9 @@ impl AppState {
             system: live.system.clone(),
             clipboard: live.clipboard.clone(),
             shelf: live.shelf.clone(),
+            todos: std::sync::Arc::new(self.data.todos.clone()),
+            meeting: live.meeting.clone(),
+            reading: live.reading,
             weather: live.weather.clone(),
             events: live.events.clone(),
             usage: live.usage.clone(),

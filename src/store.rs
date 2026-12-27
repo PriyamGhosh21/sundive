@@ -33,11 +33,31 @@ pub fn data_file_path(dir: &Path) -> PathBuf {
 pub fn load_data(dir: &Path) -> PersistedData {
     let path = data_file_path(dir);
     if let Ok(raw) = fs::read_to_string(&path)
-        && let Ok(parsed) = serde_json::from_str::<PersistedData>(&raw)
+        && let Ok(mut parsed) = serde_json::from_str::<PersistedData>(&raw)
     {
+        upgrade(&mut parsed);
         return parsed;
     }
     PersistedData::new()
+}
+
+/// A saved list of cards does not know of the ones added since; they are put in once.
+fn upgrade(data: &mut PersistedData) {
+    let cards = &mut data.settings.cards;
+    for (since, card, at) in [(2, "todo", 1), (3, "meeting", 2)] {
+        if data.version < since && !cards.iter().any(|c| c == card) {
+            cards.insert(cards.len().min(at), card.into());
+        }
+    }
+    // The island used to start at full size; one still at that was never set by hand.
+    if data.version < 4 {
+        for scale in [&mut data.settings.notch_scale, &mut data.settings.pill_scale] {
+            if *scale == 1.0 {
+                *scale = crate::model::DEFAULT_SCALE;
+            }
+        }
+    }
+    data.version = data.version.max(crate::model::DATA_VERSION);
 }
 
 pub fn save_data_atomic(dir: &Path, data: &PersistedData) -> Result<(), String> {
@@ -547,6 +567,32 @@ fn ach(id: &str, title: &str, subtitle: &str, unlocked: bool, progress_pct: u8) 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_full_size_island_moves_to_the_new_size_once() {
+        let mut data = PersistedData::new();
+        data.version = 3;
+        (data.settings.notch_scale, data.settings.pill_scale) = (1.0, 1.25);
+        upgrade(&mut data);
+        assert_eq!((data.settings.notch_scale, data.settings.pill_scale), (0.85, 1.25));
+        // Full size chosen from now on is kept.
+        data.settings.notch_scale = 1.0;
+        upgrade(&mut data);
+        assert_eq!(data.settings.notch_scale, 1.0);
+    }
+
+    #[test]
+    fn a_saved_card_list_gains_the_to_do_card_once() {
+        let mut data = PersistedData::new();
+        data.version = 1;
+        data.settings.cards = vec!["timer".into(), "music".into()];
+        upgrade(&mut data);
+        assert_eq!(data.settings.cards, ["timer", "todo", "meeting", "music"]);
+        // Taken out afterwards, it stays out.
+        data.settings.cards.remove(1);
+        upgrade(&mut data);
+        assert_eq!(data.settings.cards, ["timer", "meeting", "music"]);
+    }
+
     use super::*;
     use crate::model::FocusSession;
 

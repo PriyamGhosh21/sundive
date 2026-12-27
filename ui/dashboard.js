@@ -504,6 +504,9 @@
     document.getElementById('sw-startup').setAttribute('aria-checked', String(!!s.launch_at_startup));
     document.getElementById('sw-clipboard').setAttribute('aria-checked', String(!!s.clipboard_history));
     document.getElementById('sw-voice').setAttribute('aria-checked', String(!!s.voice_replies));
+    document.getElementById('sw-todo-ai').setAttribute('aria-checked', String(!!s.todo_ai));
+    document.getElementById('sw-answers').setAttribute('aria-checked', String(!!s.meeting_answers));
+    document.getElementById('sw-hidden').setAttribute('aria-checked', String(!!s.hide_from_capture));
     renderVoices(data);
     [['set-city', s.weather_city], ['set-calendar', s.calendar_url]].forEach(([id, value]) => {
       const input = document.getElementById(id);
@@ -583,6 +586,9 @@
     ['sw-startup', 'launch_at_startup'],
     ['sw-clipboard', 'clipboard_history'],
     ['sw-voice', 'voice_replies'],
+    ['sw-todo-ai', 'todo_ai'],
+    ['sw-answers', 'meeting_answers'],
+    ['sw-hidden', 'hide_from_capture'],
   ].forEach(([id, key]) => {
     const el = document.getElementById(id);
     el.addEventListener('click', () => {

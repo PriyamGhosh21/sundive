@@ -33,6 +33,8 @@ pub struct Talk {
     pub level: u8,
     /// Listening again after a spoken task, for the next one.
     pub again: bool,
+    /// Listening for tasks to put on the to-do list, not for one to carry out.
+    pub dictating: bool,
     pub asked: String,
     pub reply: String,
     pub failed: bool,

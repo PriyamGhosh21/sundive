@@ -289,7 +289,7 @@ fn send(url: &str, headers: &[(&str, String)], body: Option<&str>, stopped: &dyn
 
 /// The model to use when none is named and the server is on this PC: for Ollama, the first
 /// installed one that can see pictures.
-fn choose(wire: Wire, at: &str, base: &str, stopped: &dyn Fn() -> bool) -> Result<String, String> {
+fn choose(wire: Wire, at: &str, base: &str, sees: bool, stopped: &dyn Fn() -> bool) -> Result<String, String> {
     let read = |(status, text): (i32, String)| {
         let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         if (200..300).contains(&status) { Ok(v) } else { Err(format!("The model server said {status}")) }
@@ -300,6 +300,9 @@ fn choose(wire: Wire, at: &str, base: &str, stopped: &dyn Fn() -> bool) -> Resul
     }
     let listed = read(send(&format!("{at}/api/tags"), &[], None, stopped)?)?;
     for name in listed["models"].as_array().into_iter().flatten().filter_map(|m| m["name"].as_str()) {
+        if !sees {
+            return Ok(name.to_string());
+        }
         let ask = json!({ "model": name }).to_string();
         // A model still downloading is listed but cannot be described yet.
         let Ok(shown) = send(&format!("{at}/api/show"), &[], Some(&ask), stopped).and_then(read) else { continue };
@@ -307,22 +310,26 @@ fn choose(wire: Wire, at: &str, base: &str, stopped: &dyn Fn() -> bool) -> Resul
             return Ok(name.to_string());
         }
     }
-    Err("Ollama has no model that can see pictures. Run: ollama pull qwen3-vl:2b".to_string())
+    Err(match sees {
+        true => "Ollama has no model that can see pictures. Run: ollama pull qwen3-vl:2b",
+        false => "Ollama has no model installed. Run: ollama pull qwen3-vl:2b",
+    }
+    .to_string())
 }
 
-/// Sends the screenshot and what happened, and returns the model's commands.
-pub fn ask(
-    endpoint: &Endpoint,
-    system: &str,
-    task: &str,
-    past: &[(String, String)],
-    report: &str,
-    jpeg: &[u8],
-    stopped: &dyn Fn() -> bool,
-) -> Result<String, String> {
+/// Where a request goes and what goes with it.
+struct Call {
+    wire: Wire,
+    at: String,
+    base: String,
+    url: String,
+    headers: Vec<(&'static str, String)>,
+}
+
+fn call(endpoint: &Endpoint) -> Result<Call, String> {
     let at = origin(&endpoint.url)?;
     let wire = wire(&at);
-    let base = endpoint.url.trim().trim_end_matches('/');
+    let base = endpoint.url.trim().trim_end_matches('/').to_string();
     let url = match wire {
         Wire::Claude => format!("{base}/messages"),
         Wire::Ollama => format!("{at}/api/chat"),
@@ -339,8 +346,57 @@ pub fn ask(
     } else if wire == Wire::Nim {
         return Err("Add your NVIDIA API key in Settings (from build.nvidia.com)".to_string());
     }
+    Ok(Call { wire, at, base, url, headers })
+}
+
+/// Room for a meeting's words and for the notes made of them.
+const OLLAMA_WORDS_TOKENS: u32 = 1500;
+
+/// A request made of words only.
+fn words_body(wire: Wire, model: &str, system: &str, text: &str) -> Value {
+    let mut messages = vec![json!({ "role": "user", "content": text })];
+    if wire == Wire::Ollama && model.to_ascii_lowercase().contains("qwen3") {
+        messages.push(json!({ "role": "assistant", "content": "<think>\n\n</think>\n\n" }));
+    }
+    if wire != Wire::Claude {
+        messages.insert(0, json!({ "role": "system", "content": system }));
+    }
+    match wire {
+        Wire::Claude => json!({ "model": model, "max_tokens": MOST_TOKENS, "system": system, "messages": messages }),
+        Wire::Ollama => json!({
+            "model": model, "messages": messages, "stream": false, "think": false, "keep_alive": "10m",
+            "options": { "num_ctx": OLLAMA_CONTEXT, "num_predict": OLLAMA_WORDS_TOKENS, "temperature": 0 },
+        }),
+        Wire::Nim => json!({ "model": model, "max_tokens": NIM_TOKENS, "messages": messages }),
+        Wire::Chat => json!({ "model": model, "messages": messages }),
+    }
+}
+
+/// Sends words and returns the model's words; no picture goes with them.
+pub fn ask_words(endpoint: &Endpoint, system: &str, text: &str, stopped: &dyn Fn() -> bool) -> Result<String, String> {
+    let call = call(endpoint)?;
     let model = match endpoint.model.trim() {
-        "" => choose(wire, &at, base, stopped)?,
+        "" => choose(call.wire, &call.at, &call.base, false, stopped)?,
+        named => named.to_string(),
+    };
+    let body = words_body(call.wire, &model, system, text).to_string();
+    let (status, reply) = send(&call.url, &call.headers, Some(&body), stopped)?;
+    reply_of(call.wire, status, &reply)
+}
+
+/// Sends the screenshot and what happened, and returns the model's commands.
+pub fn ask(
+    endpoint: &Endpoint,
+    system: &str,
+    task: &str,
+    past: &[(String, String)],
+    report: &str,
+    jpeg: &[u8],
+    stopped: &dyn Fn() -> bool,
+) -> Result<String, String> {
+    let Call { wire, at, base, url, headers } = call(endpoint)?;
+    let model = match endpoint.model.trim() {
+        "" => choose(wire, &at, &base, true, stopped)?,
         named => named.to_string(),
     };
     let body = body(wire, &model, system, task, past, report, &base64(jpeg)).to_string();

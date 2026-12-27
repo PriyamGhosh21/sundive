@@ -351,6 +351,27 @@
             </div>
             <div class="setting-row">
               <div>
+                <div class="s-label">AI check for to-do tasks</div>
+                <div class="s-desc">The model above reads your tasks and times. Their words go to it. Off: rules on this PC</div>
+              </div>
+              <button type="button" role="switch" aria-checked="false" class="switch" id="sw-todo-ai" aria-label="AI check for to-do tasks"><span></span></button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Answer questions in meetings</div>
+                <div class="s-desc">Questions heard in a meeting are answered on the island. The words go to the model above as the meeting runs</div>
+              </div>
+              <button type="button" role="switch" aria-checked="false" class="switch" id="sw-answers" aria-label="Answer questions in meetings"><span></span></button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="s-label">Hide from screen sharing</div>
+                <div class="s-desc">Others and screen recordings don't see the island. It is always hidden during a meeting</div>
+              </div>
+              <button type="button" role="switch" aria-checked="false" class="switch" id="sw-hidden" aria-label="Hide from screen sharing"><span></span></button>
+            </div>
+            <div class="setting-row">
+              <div>
                 <label class="s-label" for="set-voice">Voice</label>
                 <div class="s-desc">Made on this PC</div>
               </div>
@@ -425,7 +446,7 @@
                 <div class="s-desc">Scales everything in the island</div>
               </div>
               <div class="s-slider">
-                <input type="range" id="look-scale" min="0.8" max="1.6" step="0.05" aria-labelledby="look-scale-label" />
+                <input type="range" id="look-scale" min="0.7" max="1.6" step="0.05" aria-labelledby="look-scale-label" />
                 <output id="look-scale-value" for="look-scale"></output>
               </div>
             </div>
@@ -559,6 +580,8 @@
               </div>
               <select class="s-select" id="set-home-card" aria-label="Home card">
                 <option value="timer">Timer</option>
+                <option value="todo">To-do</option>
+                <option value="meeting">Meeting</option>
                 <option value="mine">My card</option>
                 <option value="clock">Clock</option>
                 <option value="controls">Controls</option>

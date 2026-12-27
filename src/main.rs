@@ -15,6 +15,7 @@ mod ipc;
 mod island;
 mod keylight;
 mod media;
+mod meeting;
 mod model;
 mod noise;
 mod notify;
@@ -26,6 +27,7 @@ mod speech;
 mod shelf;
 mod store;
 mod system;
+mod todo;
 mod tracker;
 mod usage;
 mod watch;
@@ -66,6 +68,9 @@ enum UserEvent {
     Ai(u64, Result<String, String>),
     Pilot(u64, pilot::Update),
     Voice(u64, voice::Heard),
+    /// The chosen model's reading of a list: the words, whether spoken, and its reply.
+    TodoRead(String, bool, Result<String, String>),
+    Meeting(meeting::News),
     HotkeyVoice,
     Island(isize, IslandEvent),
     DashboardUiMsg(String),
@@ -147,6 +152,25 @@ enum UiMessage {
     RemoveFile { path: String },
     #[serde(skip_deserializing)]
     ClearFiles,
+    /// Words typed into the to-do box, to be split into tasks.
+    #[serde(skip_deserializing)]
+    AddTodo { text: String },
+    #[serde(skip_deserializing)]
+    ToggleTodo { id: u64 },
+    #[serde(skip_deserializing)]
+    RemoveTodo { id: u64 },
+    #[serde(skip_deserializing)]
+    ClearDoneTodos,
+    /// Listen for tasks to put on the list, or stop listening and use what was heard.
+    #[serde(skip_deserializing)]
+    DictateTodo,
+    #[serde(skip_deserializing)]
+    MeetingStart,
+    #[serde(skip_deserializing)]
+    MeetingStop,
+    /// Puts the last meeting's action items on the to-do list.
+    #[serde(skip_deserializing)]
+    MeetingActions,
     #[serde(skip_deserializing)]
     OpenUrl { url: String },
     #[serde(skip_deserializing)]
@@ -543,13 +567,14 @@ fn run_gui() {
         },
     );
 
+    let last_meeting = meeting::latest(&shared_state.lock().unwrap().data_dir.join("meetings")).map(Arc::new);
     let mut app = App {
         state: shared_state,
         island,
         dashboard: None,
         player: None,
         pending_tab: None,
-        live: Live::default(),
+        live: Live { meeting: Arc::new(meeting::View { notes: last_meeting, ..Default::default() }), ..Live::default() },
         media_control,
         system,
         clipboard,
@@ -566,6 +591,8 @@ fn run_gui() {
         pilot: pilot::Pilot::default(),
         voice: None,
         voice_run: 0,
+        dictating: false,
+        meeting: None,
         conversation: false,
         power: Default::default(),
         noise: Noise::default(),
@@ -610,7 +637,7 @@ fn run_gui() {
                         Arc::make_mut(&mut app.live.usage).expire(now);
                     }
                     tick_counter += 1;
-                    let changed = {
+                    let (changed, due) = {
                         let mut guard = app.state.lock().unwrap();
                         let mut dirty = guard.tick_1s();
                         if tick_counter % 2 == 0 {
@@ -630,11 +657,21 @@ fn run_gui() {
                                 dirty = true;
                             }
                         }
-                        dirty
+                        (dirty, std::mem::take(&mut guard.reminders))
                     };
+                    if !due.is_empty() {
+                        app.island.show_alert(alerts::reminder(&due));
+                        // Not into an open microphone, which would hear it.
+                        if app.voice.is_none() {
+                            app.speak(&format!("Reminder: {}", due.join(", and ")));
+                        }
+                    }
                     app.island.keep_topmost();
                     if changed {
                         app.refresh();
+                    } else if app.live.meeting.stage == meeting::Stage::Recording {
+                        // The meeting's clock moves on.
+                        app.refresh_island();
                     }
                 }
                 UserEvent::Island(hwnd, event) => {
@@ -731,6 +768,8 @@ fn run_gui() {
                     }
                 }
                 UserEvent::HotkeyVoice => app.toggle_voice(),
+                UserEvent::TodoRead(words, spoken, reply) => app.todos_read(&words, spoken, reply),
+                UserEvent::Meeting(news) => app.meeting_news(news),
                 UserEvent::Voice(run, heard) => {
                     if run == app.voice_run {
                         quit |= app.voice_heard(heard, elwt);
@@ -845,6 +884,9 @@ struct App {
     /// Set while the microphone is being listened to or written down.
     voice: Option<voice::Listener>,
     voice_run: u64,
+    /// The words being listened for are tasks for the list.
+    dictating: bool,
+    meeting: Option<meeting::Meeting>,
     /// A spoken task is running, and another will be listened for when it ends.
     conversation: bool,
     power: alerts::Power,
@@ -976,7 +1018,8 @@ impl App {
 
     /// Says it aloud, if the user wants spoken replies.
     fn speak(&self, words: &str) {
-        if self.speaks() {
+        // In a meeting everyone would hear it.
+        if self.speaks() && self.meeting.is_none() {
             speech::say(words);
         }
     }
@@ -990,6 +1033,7 @@ impl App {
             None => {
                 // The key interrupts whatever is being said.
                 speech::hush();
+                self.dictating = false;
                 self.start_listening(false, "Yes?");
             }
         }
@@ -1002,37 +1046,48 @@ impl App {
             let s = &g.data.settings;
             pilot::ready(&s.pilot_url, &s.pilot_model)
         };
+        // Putting tasks on the list needs no model, only the transcriber.
         let problem = voice::missing()
-            .or_else(|| (!set_up).then(|| "Choose what Do it uses in Settings first".to_string()));
+            .or_else(|| (!set_up && !self.dictating).then(|| "Choose what Do it uses in Settings first".to_string()));
         if let Some(why) = problem {
             self.island.show_alert(alerts::notification("Voice", "", "Voice isn't ready", &why));
             return;
         }
         // A new spoken task replaces whatever was running.
-        self.pilot.stop();
-        self.pilot.run += 1;
-        self.assistant.stop();
-        self.assistant.run += 1;
+        if !self.dictating {
+            self.pilot.stop();
+            self.pilot.run += 1;
+            self.assistant.stop();
+            self.assistant.run += 1;
+        }
         self.voice_run += 1;
         let (run, proxy) = (self.voice_run, self.proxy.clone());
-        let greeting = self.speaks().then(|| greeting.to_string());
-        self.voice = Some(voice::listen(greeting, move |heard| {
+        // Tasks are listened for at once: a greeting would only be in the way.
+        let greeting = (self.speaks() && !self.dictating && self.meeting.is_none()).then(|| greeting.to_string());
+        let speaking = greeting.is_some();
+        self.voice = Some(voice::listen(greeting, self.dictating, move |heard| {
             let _ = proxy.send_event(UserEvent::Voice(run, heard));
         }));
         // What the last task did stays on the card for when listening ends.
-        let mic = if self.speaks() { assistant::Mic::Speaking } else { assistant::Mic::Listening };
+        let mic = if speaking { assistant::Mic::Speaking } else { assistant::Mic::Listening };
         self.set_mic(mic, again);
         self.refresh();
     }
 
     fn set_mic(&mut self, mic: assistant::Mic, again: bool) {
         let talk = Arc::make_mut(&mut self.live.ai);
-        (talk.mic, talk.again, talk.level, talk.running) = (mic, again, 0, false);
+        (talk.mic, talk.again, talk.level) = (mic, again, 0);
+        // Dictating a list leaves a running task to carry on.
+        if !self.dictating {
+            talk.running = false;
+        }
+        talk.dictating = self.dictating && mic != assistant::Mic::Off;
     }
 
     fn stop_voice(&mut self) {
         speech::hush();
         self.conversation = false;
+        self.dictating = false;
         if self.voice.take().is_some() {
             self.voice_run += 1;
             self.set_mic(assistant::Mic::Off, false);
@@ -1060,6 +1115,17 @@ impl App {
             voice::Heard::Done(said) => {
                 self.voice = None;
                 self.set_mic(assistant::Mic::Off, false);
+                if std::mem::take(&mut self.dictating) {
+                    match said {
+                        Ok(words) if voice::is_goodbye(&words) => self.refresh(),
+                        Ok(words) => self.add_todos(&words, true),
+                        Err(why) => {
+                            self.island.show_alert(alerts::notification("To-do", "", "Nothing added", &why));
+                            self.refresh();
+                        }
+                    }
+                    return false;
+                }
                 match said {
                     Ok(task) if voice::is_goodbye(&task) => {
                         self.speak("Okay.");
@@ -1085,6 +1151,142 @@ impl App {
             }
         }
         false
+    }
+
+    /// Splits typed or spoken words into tasks and says what was understood.
+    fn add_todos(&mut self, words: &str, spoken: bool) {
+        let (ticked, url, model) = {
+            let g = self.state.lock().unwrap();
+            let s = &g.data.settings;
+            (s.todo_ai, s.pilot_url.clone(), s.pilot_model.clone())
+        };
+        if ticked && pilot::ready(&url, &model) {
+            let question = todo::ai_question(words, chrono::Local::now().naive_local());
+            let (proxy, words) = (self.proxy.clone(), words.to_string());
+            self.live.reading += 1;
+            std::thread::spawn(move || {
+                let endpoint = pilot::Endpoint { url, model };
+                let reply = pilot::ask_words(&endpoint, todo::AI_INSTRUCTIONS, &question, &|| false);
+                let _ = proxy.send_event(UserEvent::TodoRead(words, spoken, reply));
+            });
+            self.refresh();
+            return;
+        }
+        if ticked {
+            let why = "Choose a model for Do it in Settings. The built-in rules were used";
+            self.island.show_alert(alerts::notification("To-do", "", "AI check isn't set up", why));
+        }
+        let tasks = todo::parse(words, chrono::Local::now().naive_local());
+        self.put_todos(tasks, spoken && !ticked);
+    }
+
+    /// What the model made of a list; the rules read it if the model could not.
+    fn todos_read(&mut self, words: &str, spoken: bool, reply: Result<String, String>) {
+        self.live.reading = self.live.reading.saturating_sub(1);
+        let now = chrono::Local::now().naive_local();
+        let tasks = reply.and_then(|reply| {
+            let tasks = todo::from_ai(&reply, now);
+            if tasks.is_empty() { Err("It did not answer with a list".to_string()) } else { Ok(tasks) }
+        });
+        match tasks {
+            Ok(tasks) => self.put_todos(tasks, spoken),
+            Err(why) => {
+                self.put_todos(todo::parse(words, now), false);
+                let note = format!("The built-in rules were used. {why}");
+                self.island.show_alert(alerts::notification("To-do", "", "AI check failed", &note));
+            }
+        }
+    }
+
+    fn put_todos(&mut self, tasks: Vec<todo::Parsed>, spoken: bool) {
+        let now = chrono::Local::now();
+        let added = self.state.lock().unwrap().change_todos(|list| todo::put(list, tasks));
+        let lines: Vec<String> = added
+            .iter()
+            .map(|t| match t.when(now.date_naive()) {
+                when if when.is_empty() => t.text.clone(),
+                when => format!("{} · {when}", t.text),
+            })
+            .collect();
+        match lines.len() {
+            0 => self.island.show_alert(alerts::notification("To-do", "", "Nothing added", "No task was heard")),
+            // A spoken list is read back, so a mishearing is seen; typed words are on screen already.
+            n if spoken => {
+                self.island.show_alert(alerts::todos_added(&lines));
+                self.speak(&if n == 1 { "Added it.".to_string() } else { format!("Added {n} tasks.") });
+            }
+            _ => {}
+        }
+        self.refresh();
+    }
+
+    fn start_meeting(&mut self) {
+        if self.meeting.is_some() || self.live.meeting.stage != meeting::Stage::Idle {
+            return;
+        }
+        let (folder, url, model, answering) = {
+            let g = self.state.lock().unwrap();
+            let s = &g.data.settings;
+            (g.data_dir.join("meetings"), s.pilot_url.clone(), s.pilot_model.clone(), s.meeting_answers)
+        };
+        let endpoint = pilot::ready(&url, &model).then_some(pilot::Endpoint { url, model });
+        speech::hush();
+        let proxy = self.proxy.clone();
+        match meeting::start(&folder, endpoint, answering, move |news| {
+            let _ = proxy.send_event(UserEvent::Meeting(news));
+        }) {
+            Ok(running) => {
+                self.meeting = Some(running);
+                let view = Arc::make_mut(&mut self.live.meeting);
+                view.stage = meeting::Stage::Recording;
+                view.began = chrono::Local::now().timestamp();
+                view.heard.clear();
+                view.problem.clear();
+                view.answers.clear();
+                view.thinking = false;
+            }
+            Err(why) => self.island.show_alert(alerts::notification("Meeting", "", "Couldn't start", &why)),
+        }
+        self.refresh();
+    }
+
+    fn meeting_news(&mut self, news: meeting::News) {
+        let view = Arc::make_mut(&mut self.live.meeting);
+        match news {
+            meeting::News::Heard(said) => view.heard = said,
+            meeting::News::Problem(why) => view.problem = why,
+            meeting::News::Thinking(on) => view.thinking = on && view.stage == meeting::Stage::Recording,
+            meeting::News::Answer(answer) => {
+                // One that arrives after Stop is too late to be of use.
+                if view.stage == meeting::Stage::Recording {
+                    view.problem.clear();
+                    view.answers.push(Arc::new(answer));
+                    let extra = view.answers.len().saturating_sub(meeting::KEPT);
+                    view.answers.drain(..extra);
+                }
+            }
+            meeting::News::Summarising => view.stage = meeting::Stage::Summarising,
+            meeting::News::Finished(result) => {
+                view.stage = meeting::Stage::Idle;
+                view.answers.clear();
+                view.thinking = false;
+                self.meeting = None;
+                let (title, detail) = match result {
+                    Ok(notes) => {
+                        view.problem.clear();
+                        let detail = notes.title.clone();
+                        view.notes = Some(Arc::new(notes));
+                        ("Meeting notes are ready", detail)
+                    }
+                    Err(why) => {
+                        view.problem = why.clone();
+                        ("No meeting notes", why)
+                    }
+                };
+                self.island.show_alert(alerts::meeting(title, &detail));
+            }
+        }
+        self.refresh();
     }
 
     fn voice_off(&mut self, why: &str) {
@@ -1299,7 +1501,13 @@ impl App {
             }
             UiMessage::SetNoise { kind, volume } => self.state.lock().unwrap().set_noise(kind, volume),
             UiMessage::SetIslandMode { mode } => self.state.lock().unwrap().set_island_mode(mode),
-            UiMessage::UpdateSetting { key, value } => self.state.lock().unwrap().update_setting(&key, &value),
+            UiMessage::UpdateSetting { key, value } => {
+                let mut g = self.state.lock().unwrap();
+                g.update_setting(&key, &value);
+                if let Some(running) = &self.meeting {
+                    running.answer_questions(g.data.settings.meeting_answers);
+                }
+            }
             UiMessage::UpsertRule { pattern, action, category } => {
                 self.state.lock().unwrap().upsert_rule(pattern, action, category);
             }
@@ -1443,15 +1651,64 @@ impl App {
                 });
             }
             UiMessage::Voice => self.toggle_voice(),
+            UiMessage::DictateTodo => match &self.voice {
+                Some(listener) => listener.finish(),
+                None => {
+                    speech::hush();
+                    self.conversation = false;
+                    self.dictating = true;
+                    self.start_listening(false, "");
+                }
+            },
+            UiMessage::AddTodo { text } => self.add_todos(&text, false),
+            UiMessage::MeetingStart => self.start_meeting(),
+            UiMessage::MeetingStop => {
+                if let Some(running) = &self.meeting {
+                    running.stop();
+                    let view = Arc::make_mut(&mut self.live.meeting);
+                    view.stage = meeting::Stage::Writing;
+                    view.thinking = false;
+                    self.refresh();
+                }
+            }
+            UiMessage::MeetingActions => {
+                let actions = self.live.meeting.notes.as_ref().map(|n| n.actions.clone()).unwrap_or_default();
+                // Each is already one task, so it is not split again.
+                let now = chrono::Local::now().naive_local();
+                let tasks = actions
+                    .iter()
+                    .map(|a| match todo::parse(a, now).as_slice() {
+                        [one] => todo::Parsed { text: a.clone(), ..one.clone() },
+                        _ => todo::Parsed { text: a.clone(), due: None, any_time: false },
+                    })
+                    .collect();
+                self.put_todos(tasks, true);
+            }
+            UiMessage::ToggleTodo { id } => {
+                self.state.lock().unwrap().change_todos(|list| todo::toggle(list, id));
+                self.refresh();
+            }
+            UiMessage::RemoveTodo { id } => {
+                self.state.lock().unwrap().change_todos(|list| list.retain(|t| t.id != id));
+                self.refresh();
+            }
+            UiMessage::ClearDoneTodos => {
+                self.state.lock().unwrap().change_todos(|list| list.retain(|t| !t.done));
+                self.refresh();
+            }
             UiMessage::TryVoice => {
                 self.speaks();
                 speech::hush();
                 speech::say("Hi, this is how I will sound when I answer you.");
             }
             UiMessage::StopAi => {
+                // While a list is being said, Stop ends only the listening.
+                let list = self.dictating;
                 self.stop_voice();
-                self.assistant.stop();
-                self.pilot.stop();
+                if !list {
+                    self.assistant.stop();
+                    self.pilot.stop();
+                }
             }
             UiMessage::DoIt { task } => {
                 self.stop_voice();

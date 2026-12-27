@@ -105,6 +105,12 @@ pub struct Settings {
     pub pill_x: i32,
     pub pill_y: i32,
     pub clipboard_history: bool,
+    /// Tasks are read by the chosen model instead of the built-in rules.
+    pub todo_ai: bool,
+    /// Meeting mode answers the questions it hears.
+    pub meeting_answers: bool,
+    /// The island is left out of screen shares and recordings at all times, not only in meetings.
+    pub hide_from_capture: bool,
     /// The assistant answers aloud when it was spoken to.
     pub voice_replies: bool,
     /// The voice it answers in; empty picks one.
@@ -173,10 +179,10 @@ impl Default for Settings {
             last_task: "Deep work session".to_string(),
             rules: default_rules(),
             display: "primary".to_string(),
-            notch_scale: 1.0,
+            notch_scale: DEFAULT_SCALE,
             notch_width: 196,
             notch_opacity: 1.0,
-            pill_scale: 1.0,
+            pill_scale: DEFAULT_SCALE,
             pill_width: 196,
             pill_opacity: 1.0,
             show_media: true,
@@ -186,6 +192,9 @@ impl Default for Settings {
             pill_x: 0,
             pill_y: 8,
             clipboard_history: true,
+            todo_ai: false,
+            meeting_answers: true,
+            hide_from_capture: false,
             voice_replies: true,
             voice: String::new(),
             weather_city: String::new(),
@@ -204,7 +213,7 @@ impl Default for Settings {
             pilot_url: String::new(),
             pilot_model: String::new(),
             cards: [
-                "timer", "mine", "clock", "controls", "calendar", "clipboard", "music", "weather", "system", "agents",
+                "timer", "todo", "meeting", "mine", "clock", "controls", "calendar", "clipboard", "music", "weather", "system", "agents",
                 "ask", "size",
             ]
             .map(String::from)
@@ -305,6 +314,13 @@ pub struct PlannedBlock {
     pub category: Category,
 }
 
+/// Raised when saved settings need something added to them on loading.
+pub const DATA_VERSION: u32 = 4;
+
+/// How large the island is until the user sets it, and the limits of what they may set.
+pub const DEFAULT_SCALE: f32 = 0.85;
+pub const SCALES: (f32, f32) = (0.7, 1.6);
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct PersistedData {
     pub version: u32,
@@ -317,17 +333,20 @@ pub struct PersistedData {
     pub planned: Vec<PlannedBlock>,
     #[serde(default)]
     pub confirmed_dates: Vec<String>,
+    #[serde(default)]
+    pub todos: Vec<crate::todo::Todo>,
 }
 
 impl PersistedData {
     pub fn new() -> Self {
         Self {
-            version: 1,
+            version: DATA_VERSION,
             settings: Settings::default(),
             blocks: Vec::new(),
             sessions: Vec::new(),
             planned: Vec::new(),
             confirmed_dates: Vec::new(),
+            todos: Vec::new(),
         }
     }
 }

@@ -105,6 +105,7 @@ pub(super) fn draw(p: &mut Painter, m: &Model, v: &View, area: Rect) {
             Widget::Controls => controls(p, m, r),
             Widget::Agents => agents(p, m, r),
             Widget::Files => files(p, m, r),
+            Widget::Todo => super::todos::block(p, m, r),
         }
         if editing {
             // While choosing, a widget's own controls are out of the way.

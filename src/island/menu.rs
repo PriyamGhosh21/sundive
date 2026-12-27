@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Datelike, Days, Local, NaiveDate, TimeZone};
 
-use super::{clips, files, home, pointer};
+use super::{clips, files, home, meet, pointer, todos};
 use super::scene::{
     AMBER, BORDER, CORAL, CREAM, CYAN, Color, Font, Hit, LABEL, LABEL2, MINT, Model, ON_AMBER, ON_CREAM, Page, Painter,
     Rect, SURFACE, SURFACE_HOVER, Shape, Toggle, Align, View, artwork, centre_of, dial_state, goal_fraction, horizon,
@@ -16,13 +16,15 @@ use crate::model::{AgentState, NoiseKind, format_duration_short, format_local_hm
 
 pub(super) const CARD: Color = Color(1.0, 1.0, 1.0, 0.065);
 
-pub const PAGES: [(Page, &str, char); 9] = [
+pub const PAGES: [(Page, &str, char); 11] = [
     (Page::Home, "Home", '\u{E80F}'),
     (Page::Timer, "Timer", '\u{E916}'),
     (Page::Music, "Music", '\u{E8D6}'),
     (Page::Calendar, "Calendar", '\u{E787}'),
     (Page::Clipboard, "Clipboard", '\u{E77F}'),
     (Page::Files, "Files", '\u{E8B7}'),
+    (Page::Todo, "To-do", '\u{E9D5}'),
+    (Page::Meeting, "Meeting", '\u{E716}'),
     (Page::Pointer, "Pointer", '\u{E962}'),
     (Page::Agents, "AI agents", '\u{E99A}'),
     (Page::System, "System", '\u{E950}'),
@@ -38,6 +40,8 @@ pub(super) fn full(p: &mut Painter, m: &Model, v: &View, r: Rect) {
         Page::Calendar => calendar(p, m, v, area),
         Page::Clipboard => clips::draw(p, m, v, area),
         Page::Files => files::draw(p, m, v, area),
+        Page::Todo => todos::page(p, m, v, area),
+        Page::Meeting => meet::page(p, m, v, area),
         Page::Pointer => pointer::draw(p, m, v, area),
         Page::Agents => {
             let strip = usage(p, m, area);

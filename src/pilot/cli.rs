@@ -11,6 +11,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -289,6 +290,32 @@ pub fn ask(
     };
     let reply = talk(tool, command(tool, &program, model, &folder), format!("{message}\n"), stopped);
     // The screenshot does not outlive the question.
+    let _ = std::fs::remove_dir_all(&folder);
+    reply
+}
+
+/// Sends words only and returns the reply.
+pub fn ask_words(tool: Tool, model: &str, system: &str, text: &str, stopped: &dyn Fn() -> bool) -> Result<String, String> {
+    static TURN: AtomicU32 = AtomicU32::new(0);
+    let program = find(tool).ok_or(match tool {
+        Tool::Claude => "Claude Code is not installed (winget install Anthropic.ClaudeCode)",
+        Tool::Antigravity => "The Antigravity CLI is not installed (winget install Google.AntigravityCLI)",
+    })?;
+    // A folder for this question alone: a screen task may be using its own at the same time.
+    let turn = TURN.fetch_add(1, Ordering::Relaxed);
+    let folder = std::env::temp_dir().join(format!("dayglass-words-{}-{turn}", std::process::id()));
+    std::fs::create_dir_all(&folder).map_err(|e| format!("Couldn't make a working folder: {e}"))?;
+    let message = match tool {
+        Tool::Claude => {
+            std::fs::write(folder.join("instructions.txt"), system).map_err(|e| format!("Couldn't write the instructions: {e}"))?;
+            json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": text }] } })
+        }
+        Tool::Antigravity => {
+            let content = format!("{system}\n\nUse no tool, write no files and run nothing: answer in words.\n\n{text}");
+            json!({ "event": "user", "message": { "content": content } })
+        }
+    };
+    let reply = talk(tool, command(tool, &program, model, &folder), format!("{message}\n"), stopped);
     let _ = std::fs::remove_dir_all(&folder);
     reply
 }

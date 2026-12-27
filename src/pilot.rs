@@ -88,6 +88,14 @@ pub enum Update {
     Finished(Result<String, String>),
 }
 
+/// Asks the chosen model about words alone, through whichever way it is reached.
+pub fn ask_words(endpoint: &Endpoint, system: &str, text: &str, stopped: &dyn Fn() -> bool) -> Result<String, String> {
+    match cli::tool(&endpoint.url) {
+        Some(tool) => cli::ask_words(tool, &endpoint.model, system, text, stopped),
+        None => web::ask_words(endpoint, system, text, stopped),
+    }
+}
+
 #[derive(Default)]
 pub struct Pilot {
     stop: Option<Arc<AtomicBool>>,

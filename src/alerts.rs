@@ -20,6 +20,8 @@ pub enum Open {
     Usage,
     /// The app that sent a notification, by its Windows app id.
     App(String),
+    Todos,
+    Meeting,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -64,6 +66,38 @@ pub fn notification(app: &str, app_id: &str, title: &str, body: &str) -> Alert {
         seconds: 6.0,
         small: false,
     }
+}
+
+/// How a meeting's notes turned out. Like the page it opens, it is kept out of screen shares.
+pub fn meeting(title: &str, detail: &str) -> Alert {
+    Alert { glyph: '\u{E716}', tint: Tint::Mint, open: Open::Meeting, seconds: 10.0, title: title.into(), detail: detail.into(), ..reminder(&[]) }
+}
+
+/// Tasks whose time has come.
+pub fn reminder(tasks: &[String]) -> Alert {
+    let (title, detail) = match tasks {
+        [one] => (one.clone(), "Due now".to_string()),
+        many => (format!("{} tasks due now", many.len()), many.join(", ")),
+    };
+    Alert {
+        glyph: '\u{EA8F}',
+        tint: Tint::Amber,
+        title,
+        detail,
+        level: None,
+        open: Open::Todos,
+        seconds: 20.0,
+        small: false,
+    }
+}
+
+/// What was just heard and put on the to-do list.
+pub fn todos_added(lines: &[String]) -> Alert {
+    let title = match lines.len() {
+        1 => "Added to your list".to_string(),
+        n => format!("Added {n} tasks"),
+    };
+    Alert { glyph: '\u{E9D5}', tint: Tint::Mint, seconds: 7.0, title, detail: lines.join(", "), ..reminder(&[]) }
 }
 
 /// How pressing the keyboard light button went: `Ok(on)`, or whether it failed after approval.

@@ -10,6 +10,7 @@ use crate::picture::Thumb;
 use crate::shelf::Shelf;
 use crate::alerts::{Alert, Open, Tint};
 use crate::assistant::Mic;
+use crate::meeting::Stage;
 use crate::usage::Usage;
 use crate::agents::AgentCapsule;
 use crate::clipboard::{History, Transform};
@@ -157,6 +158,27 @@ fn ease_out(t: f32) -> f32 {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Hit {
+    TodoInput,
+    TodoAdd,
+    TodoMic,
+    TodoToggle(u64),
+    TodoRemove(u64),
+    TodoClear,
+    TodoScroll(i32),
+    /// Opens the to-do page.
+    TodoAll,
+    /// Whether the chosen model reads tasks.
+    TodoAi,
+    MeetingStart,
+    MeetingStop,
+    MeetingCopy,
+    MeetingFolder,
+    MeetingActions,
+    MeetingScroll(i32),
+    /// Turns answering a meeting's questions on or off.
+    MeetingAnswers,
+    /// Puts away the answer that dropped down.
+    AnswerClose,
     /// Blank island surface: swallows clicks without doing anything.
     Surface,
     Expand,
@@ -297,6 +319,8 @@ pub enum Page {
     Calendar,
     Clipboard,
     Files,
+    Todo,
+    Meeting,
     Pointer,
     Agents,
     System,
@@ -315,10 +339,11 @@ pub enum Widget {
     Controls,
     Agents,
     Files,
+    Todo,
 }
 
 impl Widget {
-    pub const ALL: [Widget; 10] = [
+    pub const ALL: [Widget; 11] = [
         Widget::Music,
         Widget::Weather,
         Widget::Today,
@@ -329,6 +354,7 @@ impl Widget {
         Widget::System,
         Widget::Agents,
         Widget::Files,
+        Widget::Todo,
     ];
 
     pub fn title(self) -> &'static str {
@@ -343,6 +369,7 @@ impl Widget {
             Widget::Controls => "Controls",
             Widget::Agents => "AI agents",
             Widget::Files => "Files",
+            Widget::Todo => "To-do",
         }
     }
 
@@ -359,6 +386,7 @@ impl Widget {
             Widget::Controls => "controls",
             Widget::Agents => "agents",
             Widget::Files => "files",
+            Widget::Todo => "todo",
         }
     }
 
@@ -369,7 +397,7 @@ impl Widget {
     /// Columns it takes; every widget is one row tall.
     pub fn columns(self) -> usize {
         match self {
-            Widget::Music | Widget::Clipboard | Widget::Controls | Widget::Agents => 2,
+            Widget::Music | Widget::Clipboard | Widget::Controls | Widget::Agents | Widget::Todo => 2,
             _ => 1,
         }
     }
@@ -392,6 +420,8 @@ pub struct PageState {
     pub pointer_size: Option<u32>,
     /// The shelf file just copied.
     pub file_copied: Option<usize>,
+    pub todo_scroll: usize,
+    pub meeting_scroll: usize,
 }
 
 /// The cards of the middle view, in the order the wheel steps through them.
@@ -411,11 +441,17 @@ pub enum Card {
     Size,
     /// The user's own card, filled with blocks they choose.
     Mine,
+    /// The to-do list.
+    Todo,
+    /// Recording a meeting and reading its notes.
+    Meeting,
 }
 
 impl Card {
-    pub const ALL: [Card; 12] = [
+    pub const ALL: [Card; 14] = [
         Card::Timer,
+        Card::Todo,
+        Card::Meeting,
         Card::Mine,
         Card::Clock,
         Card::Controls,
@@ -443,6 +479,8 @@ impl Card {
             Card::Ask => "Ask AI",
             Card::Size => "Size & shape",
             Card::Mine => "My card",
+            Card::Todo => "To-do",
+            Card::Meeting => "Meeting",
         }
     }
 
@@ -461,6 +499,8 @@ impl Card {
             Card::Ask => "ask",
             Card::Size => "size",
             Card::Mine => "mine",
+            Card::Todo => "todo",
+            Card::Meeting => "meeting",
         }
     }
 
@@ -553,7 +593,7 @@ impl Look {
     /// Lowest, highest and one step.
     fn range(self) -> (f32, f32, f32) {
         match self {
-            Look::Size => (0.8, 1.6, 0.05),
+            Look::Size => (crate::model::SCALES.0, crate::model::SCALES.1, 0.05),
             Look::Width => (140.0, 360.0, 4.0),
             Look::Opacity => (0.35, 1.0, 0.05),
         }
@@ -633,6 +673,10 @@ pub struct Model {
     pub system: Arc<SystemInfo>,
     pub clipboard: History,
     pub shelf: Shelf,
+    pub todos: std::sync::Arc<Vec<crate::todo::Todo>>,
+    pub meeting: std::sync::Arc<crate::meeting::View>,
+    /// Lists the chosen model is reading now.
+    pub reading: usize,
     pub weather: Arc<WeatherState>,
     pub events: Arc<CalendarState>,
     pub usage: Arc<Usage>,
@@ -657,7 +701,8 @@ impl Model {
     }
     pub fn user_scale(&self) -> f32 {
         let s = if self.notch() { self.settings.notch_scale } else { self.settings.pill_scale };
-        if s.is_finite() { s.clamp(0.8, 1.6) } else { 1.0 }
+        let (low, high) = crate::model::SCALES;
+        if s.is_finite() { s.clamp(low, high) } else { crate::model::DEFAULT_SCALE }
     }
     /// Width of the closed bar as it stands.
     pub(super) fn closed_width(&self) -> f32 {
@@ -711,6 +756,9 @@ pub struct View {
     pub editing: Option<(String, bool)>,
     pub selected_minutes: u32,
     pub agent: Option<String>,
+    /// What is in the to-do box, and whether the keyboard is in it.
+    pub note: String,
+    pub noting: bool,
     pub hover: Option<Hit>,
     /// The control the mouse button is down on.
     pub pressed: Option<Hit>,
@@ -735,6 +783,8 @@ pub struct View {
     pub copied: Option<u64>,
     /// The card to drop down while the island is closed.
     pub alert: Option<Arc<Alert>>,
+    /// A meeting's question and its answer, until put away.
+    pub answer: Option<Arc<crate::meeting::Answer>>,
     /// The card of the middle view, and how far it still has to slide into place.
     pub card: Card,
     pub slide: f32,
@@ -824,9 +874,10 @@ const TUCKED_REACH: f32 = 9.0;
 /// Whether the closed bar sums up the home card: nothing live has a better claim to it.
 fn glancing(m: &Model) -> bool {
     let says_something = match m.home_card() {
-        Card::Timer | Card::Size => false,
+        Card::Timer | Card::Size | Card::Meeting => false,
         // My card has something to say once it holds the clock or the weather.
         Card::Mine => super::mine::glances(m),
+        Card::Todo => crate::todo::open(&m.todos) > 0,
         _ => true,
     };
     says_something && m.bar_media().is_none() && m.session.is_none()
@@ -854,14 +905,15 @@ pub fn art_moving(m: &Model, v: &View, height: f32) -> bool {
 /// How much wider the closed bar gets for what it has to say.
 fn bar_extra(m: &Model) -> f32 {
     let art = match super::pixel::from_key(&m.settings.bar_art) {
-        Some(_) if m.ai.mic == Mic::Off && m.bar_media().is_none() => ART_WIDTH,
+        Some(_) if m.ai.mic == Mic::Off && m.bar_media().is_none() && m.meeting.stage == Stage::Idle => ART_WIDTH,
         _ => 0.0,
     };
     art + match m.home_card() {
         _ if m.ai.mic != Mic::Off => MUSIC_EXTRA,
+        _ if m.meeting.stage != Stage::Idle => 0.0,
         // A song title needs more room than a timer does.
         _ if m.bar_media().is_some() => MUSIC_EXTRA,
-        Card::Calendar if glancing(m) => MUSIC_EXTRA,
+        Card::Calendar | Card::Todo if glancing(m) => MUSIC_EXTRA,
         Card::Weather if glancing(m) => 24.0,
         Card::Mine if glancing(m) => (super::mine::bar_need(m) - m.bar_width()).max(0.0),
         _ => 0.0,
@@ -879,6 +931,9 @@ pub fn body_size(m: &Model, v: &View) -> (f32, f32, f32) {
     if let Some(a) = shown_alert(v) {
         return if a.small { big(230.0, 46.0, 18.0, 23.0) } else { big(392.0, 76.0, 22.0, 26.0) };
     }
+    if let Some(a) = shown_answer(v) {
+        return big(super::meet::ANSWER_WIDTH, super::meet::answer_height(a), 26.0, 28.0);
+    }
     if v.tucked {
         return (m.closed_width(), TUCKED_H, 2.0);
     }
@@ -893,13 +948,13 @@ pub fn body_size(m: &Model, v: &View) -> (f32, f32, f32) {
             let height = match v.card {
                 _ if v.arranging.is_some() => super::mine::editor_height(m, v),
                 Card::Timer => {
-                    let media = if m.media().is_some() { 50.0 } else { 0.0 };
-                    let strip = if v.strip == Strip::None { 0.0 } else { 40.0 };
+                    let media = if m.media().is_some() { 60.0 } else { 0.0 };
+                    let strip = if v.strip == Strip::None { 0.0 } else { 44.0 };
                     cards::SHORTEST + media + strip
                 }
                 card => cards::height(m, card),
             };
-            big(376.0 + cards::RAIL, height, 24.0, 26.0)
+            big(cards::WIDTH + cards::RAIL, height, 26.0, 28.0)
         }
         IslandPhase::Nudge if m.nudge.is_some() => big(428.0, 76.0, 22.0, 24.0),
         IslandPhase::Complete if m.complete.is_some() => big(388.0, 152.0, 22.0, 24.0),
@@ -910,6 +965,10 @@ pub fn body_size(m: &Model, v: &View) -> (f32, f32, f32) {
 
 fn shown_alert(v: &View) -> Option<&Alert> {
     v.alert.as_deref().filter(|_| v.phase == IslandPhase::Compact)
+}
+
+fn shown_answer(v: &View) -> Option<&crate::meeting::Answer> {
+    v.answer.as_deref().filter(|_| v.phase == IslandPhase::Compact)
 }
 
 fn focused_agent<'a>(m: &'a Model, v: &View) -> Option<&'a AgentCapsule> {
@@ -1097,6 +1156,7 @@ pub fn build(m: &Model, v: &View, size: (f32, f32, f32), measure: &dyn Fn(&str, 
     match v.phase {
         _ if v.ask.is_some() => ask::card(&mut p, v, content),
         _ if shown_alert(v).is_some() => alert_card(&mut p, v, content),
+        _ if shown_answer(v).is_some() => super::meet::answer_card(&mut p, m, v, content),
         _ if compact => bar(&mut p, m, v, content),
         IslandPhase::Full => menu::full(&mut p, m, v, content),
         IslandPhase::Expanded => cards::show(&mut p, m, v, content, |p, r| expanded(p, m, v, r)),
@@ -1125,6 +1185,10 @@ fn bar(p: &mut Painter, m: &Model, v: &View, r: Rect) {
     let right = r.x + r.w;
     if m.ai.mic != Mic::Off {
         return voice_bar(p, m, v, r);
+    }
+    // A meeting being recorded is never out of sight.
+    if m.meeting.stage != Stage::Idle {
+        return super::meet::bar(p, m, r);
     }
     if let Some(media) = m.bar_media() {
         let art = Rect::new(r.x + 9.0, mid - 11.0, 22.0, 22.0);
@@ -1410,17 +1474,19 @@ pub(super) fn toggle_look(m: &Model, toggle: Toggle) -> (char, &'static str, Opt
 
 fn expanded(p: &mut Painter, m: &Model, v: &View, r: Rect) {
     let (left, right, centre) = (r.x, r.x + r.w, r.x + r.w / 2.0);
-    let mut top = r.y + 10.0;
+    const SIDE: f32 = cards::SIDE;
+    let mut top = r.y + 18.0;
 
     if let Some(media) = m.media() {
-        artwork(p, media, Rect::new(left + 16.0, top + 2.0, 40.0, 40.0), 10.0);
-        let width = r.w - 66.0 - 122.0;
-        p.text(Rect::new(left + 66.0, top + 4.0, width, 19.0), media.title.clone(), Font::Strong, Align::Left, LABEL);
-        p.text(Rect::new(left + 66.0, top + 23.0, width, 17.0), media.artist.clone(), Font::Small, Align::Left, LABEL2);
-        let y = top + 22.0;
+        artwork(p, media, Rect::new(left + SIDE, top + 2.0, 44.0, 44.0), 12.0);
+        let width = r.w - SIDE - 58.0 - 150.0;
+        let text = left + SIDE + 58.0;
+        p.text(Rect::new(text, top + 5.0, width, 19.0), media.title.clone(), Font::Strong, Align::Left, LABEL);
+        p.text(Rect::new(text, top + 26.0, width, 17.0), media.artist.clone(), Font::Small, Align::Left, LABEL2);
+        let y = top + 24.0;
         for (i, cmd) in [MediaCmd::Previous, MediaCmd::PlayPause, MediaCmd::Next].into_iter().enumerate() {
-            let x = right - 98.0 + i as f32 * 35.0;
-            p.round_button(x, y, 15.0, Hit::Media(cmd));
+            let x = right - SIDE - 98.0 + i as f32 * 41.0;
+            p.round_button(x, y, 16.0, Hit::Media(cmd));
             match cmd {
                 MediaCmd::PlayPause if media.playing => p.pause(x, y, LABEL),
                 MediaCmd::PlayPause => p.triangle(x, y, 11.0, 1.0, LABEL),
@@ -1434,22 +1500,22 @@ fn expanded(p: &mut Painter, m: &Model, v: &View, r: Rect) {
                 }
             }
         }
-        top += 50.0;
+        top += 60.0;
     }
 
     // Hovering a control names it where today's total usually sits.
     let today = cards::hint(m, v).unwrap_or_else(|| format!("{} today", format_duration_short(m.tracked_secs)));
-    p.text(Rect::new(left + 18.0, top, 150.0, 18.0), today, Font::Small, Align::Left, LABEL2);
-    cards::pencil(p, right - 28.0, top + 9.0, false);
+    p.text(Rect::new(left + SIDE, top, 160.0, 18.0), today, Font::Small, Align::Left, LABEL2);
+    cards::pencil(p, right - 32.0, top + 9.0, false);
     let goal = format!("{}% of {}", m.goal_pct, format_duration_short(m.goal_secs));
     let goal_width = (p.measure)(&goal, Font::Small);
-    p.text(Rect::new(right - 46.0 - 120.0, top, 120.0, 18.0), goal, Font::Small, Align::Right, LABEL2);
-    let ring_x = right - 56.0 - goal_width;
+    p.text(Rect::new(right - 50.0 - 120.0, top, 120.0, 18.0), goal, Font::Small, Align::Right, LABEL2);
+    let ring_x = right - 60.0 - goal_width;
     p.arc(ring_x, top + 9.0, 5.5, 0.0, 360.0, 2.0, SURFACE_HOVER);
     p.arc(ring_x, top + 9.0, 5.5, -90.0, 360.0 * goal_fraction(m), 2.0, CREAM);
 
     // Horizon arc, timer and task
-    let stage = top + 18.0;
+    let stage = top + 26.0;
     let session = m.session.as_ref();
     let (timer, fraction, lit) = dial_state(m, v);
     let breath = match session {
@@ -1459,27 +1525,27 @@ fn expanded(p: &mut Painter, m: &Model, v: &View, r: Rect) {
     horizon(p, (centre - 160.0, stage), 1.0, fraction, lit, breath);
     p.control(Rect::new(centre - 146.0, stage + 16.0, 292.0, 64.0), 16.0, Hit::Dial);
     p.text(Rect::new(left, stage + 30.0, r.w, 52.0), timer, Font::Timer, Align::Center, LABEL);
-    task_row(p, m, v, Rect::new(centre - 130.0, stage + 82.0, 260.0, 22.0));
+    task_row(p, m, v, Rect::new(centre - 130.0, stage + 84.0, 260.0, 22.0));
 
-    strip(p, m, v, centre, stage + 108.0);
+    strip(p, m, v, centre, stage + 118.0);
 
     // Actions
-    let y = r.y + r.h - 50.0;
-    let cy = y + 18.0;
-    p.round_button(left + 36.0, cy, 18.0, Hit::Sound);
+    let y = r.y + r.h - 62.0;
+    let cy = y + 20.0;
+    p.round_button(left + SIDE + 20.0, cy, 20.0, Hit::Sound);
     for (i, level) in [2.0f32, 8.0, 14.0, 7.0, 2.0].into_iter().enumerate() {
-        let x = left + 28.0 + i as f32 * 4.0;
+        let x = left + SIDE + 12.0 + i as f32 * 4.0;
         p.fill(Rect::new(x - 0.9, cy - level / 2.0, 1.8, level), 0.9, LABEL);
     }
     if m.settings.ambient_noise != NoiseKind::Off {
-        p.dot(left + 49.0, cy - 12.0, 3.0, AMBER);
+        p.dot(left + SIDE + 33.0, cy - 13.0, 3.0, AMBER);
     }
-    p.round_button(right - 36.0, cy, 18.0, Hit::More);
+    p.round_button(right - SIDE - 20.0, cy, 20.0, Hit::More);
     for i in -1..=1 {
-        p.dot(right - 36.0 + i as f32 * 5.5, cy, 1.8, LABEL);
+        p.dot(right - SIDE - 20.0 + i as f32 * 5.5, cy, 1.8, LABEL);
     }
     let finish = session.is_some();
-    let cta = Rect::new(left + 62.0, y, r.w - 124.0 - if finish { 44.0 } else { 0.0 }, 36.0);
+    let cta = Rect::new(left + SIDE + 52.0, y, r.w - SIDE * 2.0 - 104.0 - if finish { 50.0 } else { 0.0 }, 40.0);
     let (label, colors, playing) = match session {
         Some(s) if s.paused => ("Resume", (AMBER, ON_AMBER), false),
         Some(_) => ("Pause", (AMBER, ON_AMBER), true),
@@ -1493,10 +1559,10 @@ fn expanded(p: &mut Painter, m: &Model, v: &View, r: Rect) {
     } else {
         p.triangle(icon_x, cy, 10.0, 1.0, colors.1);
     }
-    p.text(Rect::new(icon_x + 11.0, y, width + 4.0, 36.0), label, Font::Strong, Align::Left, colors.1);
+    p.text(Rect::new(icon_x + 11.0, y, width + 4.0, 40.0), label, Font::Strong, Align::Left, colors.1);
     if finish {
-        p.round_button(right - 80.0, cy, 18.0, Hit::Finish);
-        p.fill(Rect::new(right - 85.0, cy - 5.0, 10.0, 10.0), 2.0, LABEL);
+        p.round_button(right - SIDE - 70.0, cy, 20.0, Hit::Finish);
+        p.fill(Rect::new(right - SIDE - 75.0, cy - 5.0, 10.0, 10.0), 2.0, LABEL);
     }
 }
 
@@ -1648,6 +1714,9 @@ pub mod sample {
             system: Arc::default(),
             clipboard: Arc::default(),
             shelf: Arc::default(),
+            todos: Arc::default(),
+            meeting: Arc::default(),
+            reading: 0,
             weather: Arc::default(),
             events: Arc::default(),
             usage: Arc::default(),
@@ -1670,6 +1739,8 @@ pub mod sample {
             opened: 10.0,
             age: 10.0,
             query: None,
+            note: String::new(),
+            noting: false,
             time: 0.3,
             page: Page::Home,
             month: NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
@@ -1678,6 +1749,7 @@ pub mod sample {
             dial: None,
             copied: None,
             alert: None,
+            answer: None,
             card: Card::Timer,
             slide: 0.0,
             sizing: None,
@@ -1799,7 +1871,7 @@ mod tests {
         let mut m = sample::model();
         assert_eq!(m.step_card(Card::Timer, -1), Card::Size);
         assert_eq!(m.step_card(Card::Size, 1), Card::Timer);
-        assert_eq!(m.step_card(Card::Timer, 2), Card::Clock);
+        assert_eq!(m.step_card(Card::Timer, 4), Card::Clock);
         // Only chosen cards are stepped through, and the home card is one of them.
         m.settings.cards = vec!["music".into(), "weather".into(), "nonsense".into(), "music".into()];
         assert_eq!(m.cards(), [Card::Music, Card::Weather]);

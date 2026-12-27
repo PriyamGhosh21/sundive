@@ -18,11 +18,14 @@ const PAUSE: usize = 14;
 /// How long to wait for the first word, in blocks.
 const PATIENCE: usize = 80;
 const LONGEST: usize = 300;
+/// A list is said with thought between the tasks, so it gets longer pauses and more time.
+const LIST_PAUSE: usize = 28;
+const LIST_LONGEST: usize = 600;
 const SILENT: &str = "The microphone gives no sound. Pick your microphone in Windows Settings > System > Sound";
 /// The quietest a voice is taken to be, as a 16-bit level.
 const FAINTEST: f32 = 200.0;
 const NO_WINDOW: u32 = 0x0800_0000;
-const NOTHING_HEARD: &str = "Didn't catch anything. Try again, a little closer to the microphone";
+pub(crate) const NOTHING_HEARD: &str = "Didn't catch anything. Try again, a little closer to the microphone";
 
 #[derive(Debug)]
 pub enum Heard {
@@ -72,7 +75,7 @@ pub fn missing() -> Option<String> {
 }
 
 /// Listens on the default microphone and reports what was said, unless it is dropped first.
-pub fn listen(greeting: Option<String>, tell: impl Fn(Heard) + Send + 'static) -> Listener {
+pub fn listen(greeting: Option<String>, list: bool, tell: impl Fn(Heard) + Send + 'static) -> Listener {
     let finish = Arc::new(AtomicBool::new(false));
     let cancel = Arc::new(AtomicBool::new(false));
     let (done, dropped) = (finish.clone(), cancel.clone());
@@ -86,9 +89,10 @@ pub fn listen(greeting: Option<String>, tell: impl Fn(Heard) + Send + 'static) -
             return;
         }
         tell(Heard::Open);
-        let said = record(&done, &dropped, &|level| tell(Heard::Level(shown(level)))).and_then(|samples| {
+        let ends = if list { (LIST_PAUSE, LIST_LONGEST) } else { (PAUSE, LONGEST) };
+        let said = record(&done, &dropped, ends, &|level| tell(Heard::Level(shown(level)))).and_then(|samples| {
             tell(Heard::Writing);
-            write_down(&samples, &dropped)
+            write_down_as("voice", &samples, &dropped, 8)
         });
         if !dropped.load(Ordering::Relaxed) {
             tell(Heard::Done(said));
@@ -116,7 +120,7 @@ pub fn is_goodbye(said: &str) -> bool {
 }
 
 /// Whether the command is over, from the loudness of each block so far.
-fn over(levels: &[f32]) -> Option<End> {
+fn over(levels: &[f32], (pause, longest): (usize, usize)) -> Option<End> {
     // The room's own noise: a low level, but not the odd empty block a microphone starts with.
     let mut sorted = levels.to_vec();
     sorted.sort_by(f32::total_cmp);
@@ -125,8 +129,8 @@ fn over(levels: &[f32]) -> Option<End> {
     // Two loud blocks running: a voice, not the click of the key that started this.
     let last = (1..levels.len()).rev().find(|&i| levels[i] > limit && levels[i - 1] > limit);
     match last {
-        Some(i) if levels.len() - 1 - i >= PAUSE => Some(End::Said),
-        Some(_) if levels.len() >= LONGEST => Some(End::Said),
+        Some(i) if levels.len() - 1 - i >= pause => Some(End::Said),
+        Some(_) if levels.len() >= longest => Some(End::Said),
         None if levels.len() >= PATIENCE => Some(End::Nothing),
         _ => None,
     }
@@ -137,13 +141,13 @@ fn shown(level: f32) -> u8 {
     (((level - 100.0).max(0.0) / 2400.0).sqrt().min(1.0) * 100.0) as u8
 }
 
-fn level(block: &[i16]) -> f32 {
+pub(crate) fn level(block: &[i16]) -> f32 {
     let sum: f64 = block.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
     (sum / block.len().max(1) as f64).sqrt() as f32
 }
 
 #[cfg(windows)]
-fn record(finish: &AtomicBool, cancel: &AtomicBool, loudness: &dyn Fn(f32)) -> Result<Vec<i16>, String> {
+fn record(finish: &AtomicBool, cancel: &AtomicBool, ends: (usize, usize), loudness: &dyn Fn(f32)) -> Result<Vec<i16>, String> {
     use windows::Win32::Media::Audio::{
         CALLBACK_NULL, HWAVEIN, WAVE_FORMAT_PCM, WAVE_MAPPER, WAVEFORMATEX, WAVEHDR, WHDR_DONE, waveInAddBuffer,
         waveInClose, waveInOpen, waveInPrepareHeader, waveInReset, waveInStart, waveInUnprepareHeader,
@@ -206,7 +210,7 @@ fn record(finish: &AtomicBool, cancel: &AtomicBool, loudness: &dyn Fn(f32)) -> R
                 ready |= waveInAddBuffer(device, header, size);
                 next = (next + 1) % BUFFERS;
                 last = Instant::now();
-                match over(&levels) {
+                match over(&levels, ends) {
                     Some(End::Said) => break Ok(()),
                     Some(End::Nothing) if samples.iter().all(|s| s.unsigned_abs() < 3) => break Err(SILENT.to_string()),
                     Some(End::Nothing) => break Err(NOTHING_HEARD.to_string()),
@@ -234,7 +238,7 @@ fn record(finish: &AtomicBool, cancel: &AtomicBool, loudness: &dyn Fn(f32)) -> R
 }
 
 #[cfg(not(windows))]
-fn record(_finish: &AtomicBool, _cancel: &AtomicBool, _loudness: &dyn Fn(f32)) -> Result<Vec<i16>, String> {
+fn record(_finish: &AtomicBool, _cancel: &AtomicBool, _ends: (usize, usize), _loudness: &dyn Fn(f32)) -> Result<Vec<i16>, String> {
     Err("Voice is only on Windows".to_string())
 }
 
@@ -271,9 +275,9 @@ fn tidy(printed: &str) -> String {
     if words.chars().any(char::is_alphanumeric) { words } else { String::new() }
 }
 
-fn transcribe(file: &Path, cancel: &AtomicBool) -> Result<String, String> {
+fn transcribe(file: &Path, cancel: &AtomicBool, most: usize) -> Result<String, String> {
     let (program, model) = parts();
-    let threads = thread::available_parallelism().map_or(4, |n| n.get().min(8));
+    let threads = thread::available_parallelism().map_or(4, |n| n.get().min(most));
     let mut command = Command::new(program);
     command.arg("-m").arg(model).arg("-f").arg(file);
     command.args(["-l", "en", "-nt", "-np", "-t", &threads.to_string()]);
@@ -308,10 +312,11 @@ fn transcribe(file: &Path, cancel: &AtomicBool) -> Result<String, String> {
     if words.is_empty() { Err(NOTHING_HEARD.to_string()) } else { Ok(words) }
 }
 
-fn write_down(samples: &[i16], cancel: &AtomicBool) -> Result<String, String> {
-    let file = std::env::temp_dir().join(format!("dayglass-voice-{}.wav", std::process::id()));
+/// Writes down one recording. `name` keeps a command and a meeting out of each other's file.
+pub(crate) fn write_down_as(name: &str, samples: &[i16], cancel: &AtomicBool, threads: usize) -> Result<String, String> {
+    let file = std::env::temp_dir().join(format!("dayglass-{name}-{}.wav", std::process::id()));
     std::fs::write(&file, wav(samples)).map_err(|e| format!("Couldn't keep the recording: {e}"))?;
-    let words = transcribe(&file, cancel);
+    let words = transcribe(&file, cancel, threads);
     // The recording does not outlive the writing down.
     let _ = std::fs::remove_file(&file);
     words
@@ -326,25 +331,25 @@ mod tests {
         let mut levels = vec![40.0; 5];
         levels.extend(vec![1500.0; 10]);
         levels.extend(vec![40.0; PAUSE - 1]);
-        assert_eq!(over(&levels), None);
+        assert_eq!(over(&levels, (PAUSE, LONGEST)), None);
         levels.push(40.0);
-        assert_eq!(over(&levels), Some(End::Said));
+        assert_eq!(over(&levels, (PAUSE, LONGEST)), Some(End::Said));
     }
 
     #[test]
     fn talking_from_the_first_moment_still_counts() {
         let mut levels = vec![1500.0; 12];
         levels.extend(vec![60.0; PAUSE]);
-        assert_eq!(over(&levels), Some(End::Said));
+        assert_eq!(over(&levels, (PAUSE, LONGEST)), Some(End::Said));
     }
 
     #[test]
     fn a_quiet_room_and_one_click_are_nothing() {
         let mut levels = vec![50.0; PATIENCE - 1];
         levels[2] = 4000.0;
-        assert_eq!(over(&levels), None);
+        assert_eq!(over(&levels, (PAUSE, LONGEST)), None);
         levels.push(50.0);
-        assert_eq!(over(&levels), Some(End::Nothing));
+        assert_eq!(over(&levels, (PAUSE, LONGEST)), Some(End::Nothing));
     }
 
     #[test]
@@ -386,7 +391,7 @@ mod tests {
     fn recordings_are_understood() {
         let files = std::env::var("VOICE_WAVS").expect("set VOICE_WAVS");
         for file in files.split(';') {
-            let said = transcribe(Path::new(file), &AtomicBool::new(false));
+            let said = transcribe(Path::new(file), &AtomicBool::new(false), 8);
             println!("heard: {said:?}");
             assert!(said.is_ok());
         }
@@ -398,7 +403,7 @@ mod tests {
     fn the_microphone_opens_and_is_timed() {
         let no = AtomicBool::new(false);
         let began = Instant::now();
-        let heard = record(&no, &no, &|_| {}).map(|samples| samples.len());
+        let heard = record(&no, &no, (PAUSE, LONGEST), &|_| {}).map(|samples| samples.len());
         eprintln!("after {:?}: {heard:?}", began.elapsed());
         assert!(heard.is_ok() || heard == Err(NOTHING_HEARD.to_string()));
     }
