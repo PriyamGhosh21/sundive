@@ -2,7 +2,7 @@
   <img src="assets/banner.png" alt="Sundive, a Dynamic Island for Windows: tell your PC what to do. It works the apps and asks first." width="100%">
 </p>
 
-<h1 align="center">☀️ Sundive · A Dynamic Island for Windows</h1>
+<h1 align="center"> A Ultimate Dynamic Island for Windows PC ☀️ Sundive ·</h1>
 
 <p align="center"><b>A Dynamic Island that can use your PC for you, built natively in Rust. Say or type a task, a model you choose works the mouse and keyboard, and steps it marks as sending, buying or deleting wait for your <code>Allow</code>.</b></p>
 
