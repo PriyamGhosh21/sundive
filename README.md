@@ -9,7 +9,6 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Language-Rust-dea584" alt="Language: Rust">
   <img src="https://img.shields.io/badge/Platform-Windows_10%20%7C%2011-0078d4" alt="Platform: Windows 10 and 11">
-  <img src="https://img.shields.io/badge/Screen_control-Freefall-ff8c3b" alt="Screen control: Freefall">
   <img src="https://img.shields.io/badge/Voice-whisper.cpp_on_your_PC-7b61ff" alt="Voice: whisper.cpp on your PC">
   <a href="https://github.com/PriyamGhosh21/sundive/releases"><img src="https://img.shields.io/badge/Download-3.0_MB-2ea44f" alt="Download: 3.0 MB"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-8a63d2" alt="License: MIT"></a>
@@ -40,7 +39,7 @@
 
 ## 🤔 What It Does
 
-Small jobs on a PC take many clicks: work out a number, open mail, type it in, send it. With Sundive you say the job once. It opens the apps it needs and works them, using [Freefall](https://github.com/walidboulanouar/freefall)'s screen capture, input and safety rules built into the island.
+Small jobs on a PC take many clicks: work out a number, open mail, type it in, send it. With Sundive you say the job once. It opens the apps it needs and works them, with screen capture, input and safety rules built into the island.
 
 - **Speak:** press `Ctrl+Alt+V` and say what you want. Your speech is turned into text on your PC ([one-time setup](#saying-the-task)).
 - **Or type:** write the task on the **Ask AI** card and press **Do it**.
@@ -79,7 +78,7 @@ flowchart TB
     you([You]) -->|click, type| island["Island<br>layered Win32 window, Direct2D"]
     you -->|Ctrl+Alt+V| voice["whisper.cpp<br>speech to text on your PC"]
     voice --> pilot
-    island -->|Do it| pilot["Screen control loop<br>built on Freefall"]
+    island -->|Do it| pilot["Screen control loop"]
     pilot -->|screenshot and task| model["The model you choose<br>Claude, Antigravity, Ollama, NIM or an API"]
     model -->|next step| pilot
     pilot -->|sensitive step| island
@@ -184,10 +183,6 @@ Antigravity, screenshots included, unless you opt out in its settings. In testin
   prompts. Dangerous shell commands are refused. Password manager windows are blacked out of screenshots.
 - **What is sent:** each step sends a screenshot of the display in use, with everything else visible on it.
 - **Starting:** the **Do it** button, the mic button and **Allow** accept only a real click or key press, and no command or MCP tool starts a task. The `Ctrl+Alt+V` shortcut does not have that check yet, so another program that sends the combination could start it listening.
-
-The screen capture, input, command grammar and safety rules are from
-[Freefall](https://github.com/walidboulanouar/freefall) (MIT); the instructions to the model are adapted from
-[Opensky](https://github.com/saadkamal/opensky) (MIT). See `vendor/NOTICE.md`.
 
 ### Answering agents from the island
 
@@ -396,5 +391,4 @@ To try that download on a clean Windows in Windows Sandbox:
 
 ## Credits and licence
 
-Sundive is [MIT licensed](LICENSE). The screen control builds on [Freefall](https://github.com/walidboulanouar/freefall)
-and [Opensky](https://github.com/saadkamal/opensky) (both MIT); see [vendor/NOTICE.md](vendor/NOTICE.md). I built it with Claude Code as my pair programmer.
+Sundive is [MIT licensed](LICENSE). It includes third-party code, listed with its licences in [vendor/NOTICE.md](vendor/NOTICE.md). I built it with Claude Code as my pair programmer.
